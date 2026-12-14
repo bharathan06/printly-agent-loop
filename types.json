@@ -1,0 +1,25 @@
+{
+  "_doc": "Issue types the loop works on, keyed by GitHub issue type. Adding a type needs only an entry here plus its prompt file(s). Fields: prompt (thread template, relative to agent-loop/); triage_prompt (spec gate check template, needed only with spec_gate; it never sets effort, which comes only from the effort:<level> label); branch_prefix; thread_prefix (T3 thread title, also how the poller finds its own threads); agent_name (status comment title); stale_hours (active hours, usage-limit pauses excluded); stale_policy: escalate | extend_once (one extension of stale_hours if there was progress in the last progress_window_hours, then escalate). escalate now means the attempt fails (Blocked): the loop never retries at another effort; spec_gate (triage must also return spec_sufficient; an insufficient spec hands off a Spec-needed task and moves the issue to Backlog); requirements_row (status comment shows the Requirements row).",
+  "Bug": {
+    "prompt": "prompts/bugfix-thread.md",
+    "branch_prefix": "bugfix/",
+    "thread_prefix": "Bug #",
+    "agent_name": "bug-fix agent",
+    "stale_hours": 6,
+    "stale_policy": "escalate",
+    "spec_gate": false,
+    "requirements_row": false
+  },
+  "Feature": {
+    "prompt": "prompts/feature-thread.md",
+    "triage_prompt": "prompts/triage-feature.md",
+    "branch_prefix": "feature/",
+    "thread_prefix": "Feature #",
+    "agent_name": "feature agent",
+    "stale_hours": 24,
+    "stale_policy": "extend_once",
+    "progress_window_hours": 2,
+    "spec_gate": true,
+    "requirements_row": true
+  }
+}

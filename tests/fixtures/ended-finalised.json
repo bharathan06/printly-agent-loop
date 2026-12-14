@@ -1,0 +1,33 @@
+{
+  "config": {
+    "GH_USER": "tester",
+    "PROJECT_NUMBER": "7",
+    "STATUS_TODO": "Todo",
+    "STATUS_IN_PROGRESS": "In Progress",
+    "STATUS_DONE": "Done",
+    "STATUS_FAILED": "Blocked"
+  },
+  "now": "2026-12-04T10:00:00Z",
+  "project_items": [],
+  "labels": {
+    "12": []
+  },
+  "dirty": [],
+  "current": {
+    "n": 12,
+    "thread_id": "mcp:thread-12",
+    "branch": "bugfix/12-login-button-doesn-t-work",
+    "started_at": "2026-12-04T08:00:00Z",
+    "limited_since": null,
+    "limited_total_s": 0
+  },
+  "thread": {
+    "thread": {
+      "threadId": "mcp:thread-12",
+      "status": "completed",
+      "title": "Bug #12: Login"
+    },
+    "messages": [],
+    "error": null
+  }
+}

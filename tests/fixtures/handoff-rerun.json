@@ -1,0 +1,103 @@
+{
+  "config": {
+    "GH_USER": "tester",
+    "PROJECT_NUMBER": "7",
+    "STATUS_TODO": "Todo",
+    "STATUS_IN_PROGRESS": "In Progress",
+    "STATUS_DONE": "Done",
+    "STATUS_FAILED": "Blocked"
+  },
+  "now": "2026-12-04T10:00:00Z",
+  "project_items": [
+    {
+      "id": "I1",
+      "fieldValueByName": {
+        "name": "In Progress"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 12,
+        "title": "Login broken",
+        "url": "https://github.com/tester/printly-admin-web/issues/12",
+        "state": "OPEN",
+        "createdAt": "2026-11-01T00:00:00Z",
+        "issueType": {
+          "name": "Bug"
+        },
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-web"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "agent:in-progress"
+            },
+            {
+              "name": "effort:high"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "I40",
+      "fieldValueByName": {
+        "name": "Todo"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 40,
+        "title": "[Owner action] Install from the deployed address, for #12",
+        "url": "https://github.com/tester/printly-admin-web/issues/40",
+        "state": "OPEN",
+        "createdAt": "2026-12-04T09:00:00Z",
+        "issueType": {
+          "name": "Task"
+        },
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-web"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "owner-action"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "labels": {
+    "12": []
+  },
+  "dirty": [],
+  "current": {
+    "n": 12,
+    "thread_id": "mcp:thread-12",
+    "branch": "bugfix/12-login-button-doesn-t-work",
+    "started_at": "2026-12-04T08:00:00Z",
+    "limited_since": null,
+    "limited_total_s": 0,
+    "title": "Login broken",
+    "url": "https://github.com/tester/printly-admin-web/issues/12",
+    "effort": "high",
+    "attempt": 1
+  },
+  "issue_states": {
+    "12": "CLOSED",
+    "40": "OPEN"
+  },
+  "issue_state": {
+    "12": {
+      "n": 12,
+      "timeline": [],
+      "status": "handed_off",
+      "thread_id": "mcp:thread-12",
+      "branch": "bugfix/12-login-button-doesn-t-work",
+      "effort": "high",
+      "attempt": 1,
+      "task_number": 40,
+      "task_title": "old"
+    }
+  }
+}

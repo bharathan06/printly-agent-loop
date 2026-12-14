@@ -1,0 +1,62 @@
+{
+  "config": {
+    "GH_USER": "tester",
+    "PROJECT_NUMBER": "7",
+    "STATUS_TODO": "Todo",
+    "STATUS_IN_PROGRESS": "In Progress",
+    "STATUS_DONE": "Done",
+    "STATUS_FAILED": "Blocked"
+  },
+  "now": "2026-12-04T10:00:00Z",
+  "project_items": [],
+  "labels": {
+    "20": [
+      "agent:in-progress"
+    ]
+  },
+  "dirty": [],
+  "current": {
+    "n": 20,
+    "type": "Feature",
+    "thread_id": "mcp:thread-12",
+    "branch": "feature/20-add-customer-notes-field",
+    "title": "Add customer notes field!",
+    "url": "https://github.com/tester/printly-admin-web/issues/20",
+    "started_at": "2026-12-02T09:00:00Z",
+    "effort": "high",
+    "attempt": 1,
+    "limited_since": null,
+    "limited_total_s": 0,
+    "extended": true,
+    "extended_s": 86400
+  },
+  "thread": {
+    "thread": {
+      "threadId": "mcp:thread-12",
+      "status": "running",
+      "title": "Bug #12: Login"
+    },
+    "messages": [],
+    "error": null
+  },
+  "issue_state": {
+    "20": {
+      "n": 20,
+      "type": "Feature",
+      "timeline": [
+        {
+          "t": "2026-12-03T09:00:00Z",
+          "text": "Building"
+        }
+      ],
+      "status": "working",
+      "thread_id": "mcp:thread-12",
+      "branch": "feature/20-add-customer-notes-field",
+      "effort": "high",
+      "attempt": 1
+    }
+  },
+  "branch_commits": {
+    "printly-admin-web": "2026-12-04T09:50:00Z"
+  }
+}

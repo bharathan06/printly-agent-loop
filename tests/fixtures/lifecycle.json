@@ -1,0 +1,33 @@
+{
+  "config": {
+    "GH_USER": "tester",
+    "PROJECT_NUMBER": "7",
+    "STATUS_TODO": "Todo",
+    "STATUS_IN_PROGRESS": "In Progress",
+    "STATUS_DONE": "Done",
+    "STATUS_FAILED": "Blocked"
+  },
+  "project_items": [
+    {
+      "id": "I1",
+      "fieldValueByName": {
+        "name": "In Progress"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 12
+      }
+    }
+  ],
+  "labels": {
+    "12": [
+      "agent:in-progress"
+    ]
+  },
+  "current": {
+    "n": 12,
+    "thread_id": "mcp:t",
+    "branch": "bugfix/12-x",
+    "started_at": "2026-12-04T08:00:00Z"
+  }
+}

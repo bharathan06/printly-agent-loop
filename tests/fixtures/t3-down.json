@@ -1,0 +1,247 @@
+{
+  "config": {
+    "GH_USER": "tester",
+    "PROJECT_NUMBER": "7",
+    "STATUS_TODO": "Todo",
+    "STATUS_IN_PROGRESS": "In Progress",
+    "STATUS_DONE": "Done",
+    "STATUS_FAILED": "Blocked"
+  },
+  "now": "2026-12-04T10:00:00Z",
+  "project_items": [
+    {
+      "id": "I3",
+      "fieldValueByName": {
+        "name": "Backlog"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 3,
+        "title": "Feature in Backlog",
+        "url": "https://github.com/tester/printly-admin-web/issues/3",
+        "state": "OPEN",
+        "createdAt": "2026-10-01T00:00:00Z",
+        "issueType": {
+          "name": "Feature"
+        },
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-web"
+        },
+        "labels": {
+          "nodes": []
+        }
+      }
+    },
+    {
+      "id": "I4",
+      "fieldValueByName": {
+        "name": "Backlog"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 4,
+        "title": "Bug in Backlog",
+        "url": "https://github.com/tester/printly-admin-web/issues/4",
+        "state": "OPEN",
+        "createdAt": "2026-10-01T00:00:00Z",
+        "issueType": {
+          "name": "Bug"
+        },
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-web"
+        },
+        "labels": {
+          "nodes": []
+        }
+      }
+    },
+    {
+      "id": "I5",
+      "fieldValueByName": {
+        "name": "Todo"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 5,
+        "title": "Closed bug",
+        "url": "https://github.com/tester/printly-admin-web/issues/5",
+        "state": "CLOSED",
+        "createdAt": "2026-10-01T00:00:00Z",
+        "issueType": {
+          "name": "Bug"
+        },
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-web"
+        },
+        "labels": {
+          "nodes": []
+        }
+      }
+    },
+    {
+      "id": "I6",
+      "fieldValueByName": {
+        "name": "Todo"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 6,
+        "title": "Bug already in progress",
+        "url": "https://github.com/tester/printly-admin-web/issues/6",
+        "state": "OPEN",
+        "createdAt": "2026-10-01T00:00:00Z",
+        "issueType": {
+          "name": "Bug"
+        },
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-web"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "agent:in-progress"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "I7",
+      "fieldValueByName": {
+        "name": "Todo"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 7,
+        "title": "Bug in the api repo",
+        "url": "https://github.com/tester/printly-admin-api/issues/7",
+        "state": "OPEN",
+        "createdAt": "2026-10-01T00:00:00Z",
+        "issueType": {
+          "name": "Bug"
+        },
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-api"
+        },
+        "labels": {
+          "nodes": []
+        }
+      }
+    },
+    {
+      "id": "I8",
+      "fieldValueByName": null,
+      "content": {
+        "__typename": "Issue",
+        "number": 8,
+        "title": "Bug with no status",
+        "url": "https://github.com/tester/printly-admin-web/issues/8",
+        "state": "OPEN",
+        "createdAt": "2026-10-01T00:00:00Z",
+        "issueType": {
+          "name": "Bug"
+        },
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-web"
+        },
+        "labels": {
+          "nodes": []
+        }
+      }
+    },
+    {
+      "id": "I9",
+      "fieldValueByName": {
+        "name": "Todo"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 9,
+        "title": "Untyped issue in Todo",
+        "url": "https://github.com/tester/printly-admin-web/issues/9",
+        "state": "OPEN",
+        "createdAt": "2026-10-01T00:00:00Z",
+        "issueType": null,
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-web"
+        },
+        "labels": {
+          "nodes": []
+        }
+      }
+    },
+    {
+      "id": "I10",
+      "fieldValueByName": {
+        "name": "Todo"
+      },
+      "content": {
+        "__typename": "DraftIssue"
+      }
+    },
+    {
+      "id": "I11",
+      "fieldValueByName": {
+        "name": "Todo"
+      },
+      "content": null
+    },
+    {
+      "id": "I2",
+      "fieldValueByName": {
+        "name": "Todo"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 15,
+        "title": "Order total shows NaN",
+        "url": "https://github.com/tester/printly-admin-web/issues/15",
+        "state": "OPEN",
+        "createdAt": "2026-11-20T00:00:00Z",
+        "issueType": {
+          "name": "Bug"
+        },
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-web"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "effort:high"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "I1",
+      "fieldValueByName": {
+        "name": "Todo"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 12,
+        "title": "Login button doesn't work on iOS Safari — after update!!",
+        "url": "https://github.com/tester/printly-admin-web/issues/12",
+        "state": "OPEN",
+        "createdAt": "2026-11-01T00:00:00Z",
+        "issueType": {
+          "name": "Bug"
+        },
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-web"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "effort:high"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "labels": {},
+  "dirty": [],
+  "t3_list_ok": false
+}

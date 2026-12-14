@@ -1,0 +1,92 @@
+{
+  "config": {
+    "GH_USER": "tester",
+    "PROJECT_NUMBER": "7",
+    "STATUS_TODO": "Todo",
+    "STATUS_IN_PROGRESS": "In Progress",
+    "STATUS_DONE": "Done",
+    "STATUS_FAILED": "Blocked"
+  },
+  "now": "2026-12-04T10:00:00Z",
+  "project_items": [
+    {
+      "id": "I1",
+      "fieldValueByName": {
+        "name": "Todo"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 12,
+        "title": "Login broken",
+        "url": "https://github.com/tester/printly-admin-web/issues/12",
+        "state": "OPEN",
+        "createdAt": "2026-11-01T00:00:00Z",
+        "issueType": {
+          "name": "Bug"
+        },
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-web"
+        },
+        "labels": {
+          "nodes": []
+        }
+      }
+    },
+    {
+      "id": "I2",
+      "fieldValueByName": {
+        "name": "Todo"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 15,
+        "title": "Order total shows NaN",
+        "url": "https://github.com/tester/printly-admin-web/issues/15",
+        "state": "OPEN",
+        "createdAt": "2026-11-20T00:00:00Z",
+        "issueType": {
+          "name": "Bug"
+        },
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-web"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "effort:high"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "I20",
+      "fieldValueByName": {
+        "name": "Backlog"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 20,
+        "title": "Notes",
+        "url": "https://github.com/tester/printly-admin-web/issues/20",
+        "state": "OPEN",
+        "createdAt": "2026-11-25T00:00:00Z",
+        "issueType": {
+          "name": "Feature"
+        },
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-web"
+        },
+        "labels": {
+          "nodes": []
+        }
+      }
+    }
+  ],
+  "labels": {},
+  "dirty": [],
+  "todo_seen": {
+    "15": "2026-12-04T09:00:00Z",
+    "20": "2026-12-04T07:30:00Z"
+  }
+}

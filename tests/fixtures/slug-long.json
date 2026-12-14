@@ -1,0 +1,42 @@
+{
+  "config": {
+    "GH_USER": "tester",
+    "PROJECT_NUMBER": "7",
+    "STATUS_TODO": "Todo",
+    "STATUS_IN_PROGRESS": "In Progress",
+    "STATUS_DONE": "Done",
+    "STATUS_FAILED": "Blocked"
+  },
+  "now": "2026-12-04T10:00:00Z",
+  "project_items": [
+    {
+      "id": "I1",
+      "fieldValueByName": {
+        "name": "Todo"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 42,
+        "title": "Supercalifragilisticexpialidocious-and-even-longer-word in header",
+        "url": "https://github.com/tester/printly-admin-web/issues/42",
+        "state": "OPEN",
+        "createdAt": "2026-11-01T00:00:00Z",
+        "issueType": {
+          "name": "Bug"
+        },
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-web"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "effort:medium"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "labels": {},
+  "dirty": []
+}

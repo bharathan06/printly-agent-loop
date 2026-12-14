@@ -1,0 +1,63 @@
+{
+  "config": {
+    "GH_USER": "tester",
+    "PROJECT_NUMBER": "7",
+    "STATUS_TODO": "Todo",
+    "STATUS_IN_PROGRESS": "In Progress",
+    "STATUS_DONE": "Done",
+    "STATUS_FAILED": "Blocked"
+  },
+  "now": "2026-12-04T10:00:00Z",
+  "project_items": [
+    {
+      "id": "I2",
+      "fieldValueByName": {
+        "name": "Todo"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 15,
+        "title": "Order total shows NaN",
+        "url": "https://github.com/tester/printly-admin-web/issues/15",
+        "state": "OPEN",
+        "createdAt": "2026-11-20T00:00:00Z",
+        "issueType": {
+          "name": "Bug"
+        },
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-web"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "effort:high"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "labels": {
+    "12": [
+      "agent:in-progress"
+    ]
+  },
+  "dirty": [],
+  "current": {
+    "n": 12,
+    "thread_id": "mcp:thread-12",
+    "branch": "bugfix/12-login-button-doesn-t-work",
+    "started_at": "2026-12-04T08:00:00Z",
+    "limited_since": null,
+    "limited_total_s": 0
+  },
+  "thread": {
+    "thread": {
+      "threadId": "mcp:thread-12",
+      "status": "failed",
+      "title": "Bug #12: Login"
+    },
+    "messages": [],
+    "error": "Provider crashed: ECONNRESET"
+  }
+}

@@ -1,0 +1,2 @@
+#!/bin/sh
+exec '/home/bharathan/.t3/runtime/versions/0.1.13/t3' "$@"

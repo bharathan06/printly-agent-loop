@@ -1,0 +1,9 @@
+[Unit]
+Description=Printly bug-fix loop poller
+After=network-online.target t3code.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /home/bharathan/projects/printly-admin/agent-loop/bin/poll-bugs.sh
+TimeoutStartSec=15min

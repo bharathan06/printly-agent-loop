@@ -1,0 +1,70 @@
+{
+  "config": {
+    "GH_USER": "tester",
+    "PROJECT_NUMBER": "7",
+    "STATUS_TODO": "Todo",
+    "STATUS_IN_PROGRESS": "In Progress",
+    "STATUS_DONE": "Done",
+    "STATUS_FAILED": "Blocked"
+  },
+  "now": "2026-12-04T10:00:00Z",
+  "project_items": [
+    {
+      "id": "I1",
+      "fieldValueByName": {
+        "name": "Todo"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 12,
+        "title": "Login broken",
+        "url": "https://github.com/tester/printly-admin-web/issues/12",
+        "state": "OPEN",
+        "createdAt": "2026-11-01T00:00:00Z",
+        "issueType": {
+          "name": "Bug"
+        },
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-web"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "agent:failed"
+            },
+            {
+              "name": "effort:xhigh"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "labels": {},
+  "dirty": [],
+  "issue_state": {
+    "12": {
+      "n": 12,
+      "timeline": [],
+      "status": "failed",
+      "thread_id": "mcp:thread-12",
+      "branch": "bugfix/12-login-button-doesn-t-work",
+      "effort": "high",
+      "attempt": 1,
+      "attempts": [
+        {
+          "attempt": 1,
+          "effort": "high",
+          "thread_id": "mcp:thread-12",
+          "t": "2026-12-04T09:00:00Z",
+          "kind": "final",
+          "reason": "review gate rejected 3 times",
+          "notes": "/home/bharathan/projects/printly-admin/agent-loop/state/dry-run-fixture/issues/12-attempt1-notes.md"
+        }
+      ]
+    }
+  },
+  "issue_notes": {
+    "12-attempt1-notes.md": "Suspect: cache key ignores locale. Reviewer: fix only hides the NaN."
+  }
+}

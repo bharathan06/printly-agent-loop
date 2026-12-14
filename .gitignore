@@ -1,0 +1,14 @@
+# Runtime data (issue state, logs, pids): machine-local, never published
+state/
+logs/
+run/
+tests/out/
+setup/*.log
+
+# Pre-git backup copies: kept on disk, history now lives in git
+*.bak-*
+
+# Third-party vendored binaries/libs: reinstall with `npm ci --prefix vendor`
+# and the Chromium libs step in setup/needs-sudo.sh
+vendor/node_modules/
+vendor/chromium-libs/

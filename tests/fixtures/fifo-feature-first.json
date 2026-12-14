@@ -1,0 +1,77 @@
+{
+  "config": {
+    "GH_USER": "tester",
+    "PROJECT_NUMBER": "7",
+    "STATUS_TODO": "Todo",
+    "STATUS_IN_PROGRESS": "In Progress",
+    "STATUS_DONE": "Done",
+    "STATUS_FAILED": "Blocked"
+  },
+  "now": "2026-12-04T10:00:00Z",
+  "project_items": [
+    {
+      "id": "I1",
+      "fieldValueByName": {
+        "name": "Todo"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 12,
+        "title": "Login broken",
+        "url": "https://github.com/tester/printly-admin-web/issues/12",
+        "state": "OPEN",
+        "createdAt": "2026-11-01T00:00:00Z",
+        "issueType": {
+          "name": "Bug"
+        },
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-web"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "effort:high"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "I20",
+      "fieldValueByName": {
+        "name": "Todo"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 20,
+        "title": "Add customer notes field!",
+        "url": "https://github.com/tester/printly-admin-web/issues/20",
+        "state": "OPEN",
+        "createdAt": "2026-11-25T00:00:00Z",
+        "issueType": {
+          "name": "Feature"
+        },
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-web"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "effort:high"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "labels": {},
+  "dirty": [],
+  "triage": {
+    "spec_sufficient": true,
+    "missing": []
+  },
+  "todo_seen": {
+    "20": "2026-12-04T08:00:00Z",
+    "12": "2026-12-04T09:00:00Z"
+  }
+}

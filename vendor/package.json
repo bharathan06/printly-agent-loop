@@ -1,0 +1,1 @@
+{"name":"agent-loop-vendor","private":true,"dependencies":{"@oxc-parser/binding-wasm32-wasi":"^0.160.0","@oxc-resolver/binding-wasm32-wasi":"^11.24.2"}}

@@ -1,0 +1,3 @@
+# jq filters and GraphQL queries use $variables inside single quotes on purpose.
+disable=SC2016
+external-sources=true

@@ -1,0 +1,76 @@
+{
+  "config": {
+    "GH_USER": "tester",
+    "PROJECT_NUMBER": "7",
+    "STATUS_TODO": "Todo",
+    "STATUS_IN_PROGRESS": "In Progress",
+    "STATUS_DONE": "Done",
+    "STATUS_FAILED": "Blocked"
+  },
+  "now": "2026-12-04T10:00:00Z",
+  "project_items": [
+    {
+      "id": "I20",
+      "fieldValueByName": {
+        "name": "Todo"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 20,
+        "title": "Add customer notes field!",
+        "url": "https://github.com/tester/printly-admin-web/issues/20",
+        "state": "OPEN",
+        "createdAt": "2026-11-25T00:00:00Z",
+        "issueType": {
+          "name": "Feature"
+        },
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-web"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "agent:failed"
+            },
+            {
+              "name": "effort:max"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "labels": {},
+  "dirty": [],
+  "triage": {
+    "spec_sufficient": true,
+    "missing": []
+  },
+  "issue_state": {
+    "20": {
+      "n": 20,
+      "type": "Feature",
+      "timeline": [
+        {
+          "t": "2026-12-03T09:00:00Z",
+          "text": "Building"
+        }
+      ],
+      "status": "failed",
+      "thread_id": "mcp:thread-12",
+      "branch": "feature/20-add-customer-notes-field",
+      "effort": "high",
+      "attempt": 1,
+      "attempts": [
+        {
+          "attempt": 1,
+          "effort": "high",
+          "thread_id": "mcp:thread-12",
+          "t": "2026-12-04T09:00:00Z",
+          "kind": "final",
+          "reason": "R3 still failing"
+        }
+      ]
+    }
+  }
+}

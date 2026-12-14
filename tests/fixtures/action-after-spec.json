@@ -1,0 +1,56 @@
+{
+  "config": {
+    "GH_USER": "tester",
+    "PROJECT_NUMBER": "7",
+    "STATUS_TODO": "Todo",
+    "STATUS_IN_PROGRESS": "In Progress",
+    "STATUS_DONE": "Done",
+    "STATUS_FAILED": "Blocked"
+  },
+  "now": "2026-12-04T10:00:00Z",
+  "project_items": [],
+  "labels": {
+    "20": [
+      "agent:in-progress"
+    ]
+  },
+  "dirty": [],
+  "current": {
+    "n": 20,
+    "type": "Feature",
+    "thread_id": "mcp:thread-12",
+    "branch": "feature/20-add-customer-notes-field",
+    "title": "Add customer notes field!",
+    "url": "https://github.com/tester/printly-admin-web/issues/20",
+    "started_at": "2026-12-04T08:00:00Z",
+    "effort": "high",
+    "attempt": 1,
+    "limited_since": null,
+    "limited_total_s": 0
+  },
+  "issue_state": {
+    "20": {
+      "n": 20,
+      "type": "Feature",
+      "timeline": [
+        {
+          "t": "2026-12-03T09:00:00Z",
+          "text": "Building"
+        }
+      ],
+      "status": "working",
+      "thread_id": "mcp:thread-12",
+      "branch": "feature/20-add-customer-notes-field",
+      "effort": "high",
+      "attempt": 1
+    }
+  },
+  "owner_tasks": [
+    {
+      "number": 45,
+      "state": "OPEN",
+      "title": "[Owner action] Spec needed for #20",
+      "body": "@Bharathan06 this needs an action from you. The agent can't do it.\n\n**Why:** The phone installs from http://localhost:5173 (Makefile:27), which Google can't reach.\n**Follow-up from:** #20 (closed) · PRs: none: no code change needed\n\n### Steps\n1. **Where:** Android phone → Chrome → <your value: the Render URL, Render dashboard → printly-admin-web → URL>\n   **Do:** Menu ⋮ → Install app\n   - Key: none\n   - Value: none\n   - Applies to: the phone\n   - Then: wait for the install notification\n\n### How to check it worked\n- chrome://webapks lists Printly Admin\n\n### If something goes wrong\n- Remove the icon and install again\n\n### Done when\n- [ ] Installed from the Render URL\n- [ ] chrome://webapks lists Printly Admin\n\nWhen finished, close this issue. If the original problem still happens, move #20 back to Todo."
+    }
+  ]
+}
