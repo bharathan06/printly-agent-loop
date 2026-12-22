@@ -1,0 +1,89 @@
+{
+  "config": {
+    "GH_USER": "tester",
+    "PROJECT_NUMBER": "7",
+    "STATUS_TODO": "Todo",
+    "STATUS_IN_PROGRESS": "In Progress",
+    "STATUS_DONE": "Done",
+    "STATUS_FAILED": "Blocked"
+  },
+  "now": "2026-12-04T10:00:00Z",
+  "project_items": [
+    {
+      "id": "I20",
+      "fieldValueByName": {
+        "name": "Todo"
+      },
+      "content": {
+        "__typename": "Issue",
+        "number": 20,
+        "title": "Add customer notes field!",
+        "url": "https://github.com/tester/printly-admin-web/issues/20",
+        "state": "OPEN",
+        "createdAt": "2026-11-25T00:00:00Z",
+        "issueType": {
+          "name": "Feature"
+        },
+        "repository": {
+          "nameWithOwner": "tester/printly-admin-web"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "effort:high"
+            },
+            {
+              "name": "claude:second"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "labels": {},
+  "dirty": [],
+  "accounts": {
+    "version": 1,
+    "accounts": {
+      "main": {
+        "name": "Main",
+        "auth": "subscription",
+        "t3_provider": "claudeAgent",
+        "config_dir": null,
+        "enabled": true
+      },
+      "second": {
+        "name": "Second",
+        "auth": "subscription",
+        "t3_provider": "claude_second",
+        "config_dir": "@SANDBOX@/fx-accounts/second",
+        "enabled": true
+      },
+      "rater": {
+        "name": "Rater",
+        "auth": "subscription",
+        "t3_provider": "claude_rater",
+        "config_dir": "@SANDBOX@/fx-accounts/rater",
+        "enabled": true
+      }
+    },
+    "uses": {
+      "development": {
+        "mode": "label",
+        "accounts": [
+          "main",
+          "second"
+        ],
+        "default": "main"
+      },
+      "rate-analysis": {
+        "mode": "fixed",
+        "account": "rater"
+      }
+    }
+  },
+  "triage": {
+    "spec_sufficient": true,
+    "missing": []
+  }
+}

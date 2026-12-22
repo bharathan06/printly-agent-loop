@@ -22,13 +22,22 @@
 #   types          replaces types.json
 #   next_issue_number  number a newly created issue gets (default 101)
 #   task_type_exists   false to simulate a repo without the Task issue type
-#   t3_effort      {"record": "high", "process": "high", "env": null, "pid": 1}  what the thread runs at
+#   t3_effort      {"record": "high", "process": "high", "env": null, "instance": "claudeAgent",
+#                   "configDir": "", "pid": 1}  what the thread runs at ("@SANDBOX@" allowed in configDir)
 #   pr_states      {"<pr url>": "MERGED" | "OPEN" | "CLOSED"}  (default MERGED)
 #   promote_diff   {"<repo>": "none" | "changes" | "error"}  develop vs main (default changes)
 #   promote_open   {"<repo>": "<pr url>" | "error"}  the develop -> main PR (default .../pull/90)
 #   workflows      {"<repo>": true | false}  (default: api true, web false)
 #   auto_merge_allowed  true when `gh pr merge --auto --merge` succeeds (default false)
 #   promote_status {"<pr url>": {"state":..,"mergeable":..,"checks":..,"failed":..}}  (default: open, pending)
+#   accounts       the Claude account registry (accounts.json); absent = no registry on the machine.
+#                  "@SANDBOX@" in it becomes the sandbox folder. accounts.sh runs for real against
+#                  it, with sandbox folders and tests/fake-claude.sh, never ~/.claude or the real claude
+#   claude_auth    {"<account id>": `claude auth status --json` output | "fail" | "signed_out"}
+#                  (default: signed in, plan pro)
+#   login_ends     {"<account id>": "<time its login ends>"}
+#   started_thread "<thread id>": simulate a successful thread start, so the pickup, the status
+#                  comment and the effort and account checks (t3_effort) run too
 set -euo pipefail
 
 FIXTURE_JSON=$(cat "$AGENTLOOP_FIXTURE")
@@ -57,7 +66,7 @@ fi
 if [[ ${SANDBOX_FRESH:-0} == 1 ]]; then
   if [[ $(fx '.todo_seen // empty') != "" ]]; then fx '.todo_seen' >"$WORK_STATE_DIR/todo_seen.json"; fi
   while read -r key; do
-    [[ -n "$key" ]] && fx '.issue_state[$k]' --arg k "$key" >"$ISSUE_STATE_DIR/$key.json"
+    [[ -n "$key" ]] && fx '.issue_state[$k] | tojson | gsub("@SANDBOX@"; $s) | fromjson' --arg k "$key" --arg s "$WORK_STATE_DIR" >"$ISSUE_STATE_DIR/$key.json"
   done < <(fx '.issue_state // {} | keys[]')
   while read -r key; do
     [[ -n "$key" ]] && fx '.issue_notes[$k]' --arg k "$key" >"$ISSUE_STATE_DIR/$key"
@@ -67,6 +76,42 @@ fi
 if [[ $(fx '.now // empty') != "" ]]; then
   now_iso() { fx '.now'; }
 fi
+
+# Claude accounts: accounts.sh (a child process) gets only sandbox paths and the fake claude.
+export ACCOUNTS_FILE="$WORK_STATE_DIR/accounts.fixture.json" ACCOUNTS_HOME="$WORK_STATE_DIR/fx-accounts" \
+  ACCOUNTS_DEFAULT_CLAUDE_DIR="$WORK_STATE_DIR/fx-claude-main" ACCOUNTS_T3_SETTINGS="$WORK_STATE_DIR/fx-t3-settings.json" \
+  ACCOUNTS_T3_CACHE_DIR="$WORK_STATE_DIR/fx-t3-caches" ACCOUNTS_STATE_DIR="$WORK_STATE_DIR" \
+  ACCOUNTS_LOG_DIR="$WORK_STATE_DIR/fx-logs" ACCOUNTS_CLAUDE_BIN="$LOOP_DIR/tests/fake-claude.sh" \
+  ACCOUNTS_GH_BIN=false FAKE_CLAUDE_LOG="$WORK_STATE_DIR/fake-claude.log"
+ACCOUNTS_NOW=$(now_iso)
+export ACCOUNTS_NOW
+if [[ ${SANDBOX_FRESH:-0} == 1 ]]; then
+  old_accounts="$HISTORY_DIR/accounts-$(date -u +%Y%m%dT%H%M%S%N)"
+  for f in "$ACCOUNTS_FILE" "$ACCOUNTS_HOME" "$ACCOUNTS_DEFAULT_CLAUDE_DIR" "$FAKE_CLAUDE_LOG"; do
+    [[ -e "$f" ]] || continue
+    mkdir -p "$old_accounts"
+    mv "$f" "$old_accounts/"
+  done
+  mkdir -p "$ACCOUNTS_DEFAULT_CLAUDE_DIR"
+  if [[ $(fx '.accounts // empty') != "" ]]; then
+    fx '.accounts | tojson | gsub("@SANDBOX@"; $s) | fromjson' --arg s "$WORK_STATE_DIR" >"$ACCOUNTS_FILE"
+    while IFS=$'\t' read -r id dir; do
+      [[ -n "$id" ]] || continue
+      [[ -n "$dir" ]] || dir=$ACCOUNTS_DEFAULT_CLAUDE_DIR
+      mkdir -p "$dir"
+      fx '.claude_auth[$id] // "signed_in"
+        | if . == "signed_in" then {loggedIn:true, authMethod:"claude.ai", email:($id + "@example.test"), subscriptionType:"pro"}
+          elif . == "fail" then {_fail:true}
+          elif . == "signed_out" then {loggedIn:false, authMethod:"none"} else . end' --arg id "$id" >"$dir/fake-auth.json"
+      if [[ $(fx '.login_ends[$id] // empty' --arg id "$id") != "" ]]; then
+        jq -n --argjson ms "$(($(epoch "$(fx '.login_ends[$id]' --arg id "$id")") * 1000))" \
+          '{claudeAiOauth:{refreshTokenExpiresAt:$ms}}' >"$dir/.credentials.json"
+      fi
+    done < <(jq -r '.accounts | to_entries[] | [.key, (.value.config_dir // "")] | @tsv' "$ACCOUNTS_FILE")
+  fi
+fi
+
+simulated_start() { fx '.started_thread // empty' | grep . || return 1; }
 
 gh() { log "fixture: blocked gh $*"; return 1; }
 
@@ -107,6 +152,9 @@ repo_dirty() { [[ $(fx '(.dirty // []) | index($r) != null' --arg r "$1") == tru
 fetch_project_items() { fx '.project_items // [] | tojson'; }
 
 triage_issue() {
+  # The real account_cmd runs the (fake) claude, so the log shows which account the check used.
+  account_cmd "$ACCOUNTS_CLAUDE_BIN" -p --model "$TRIAGE_MODEL" --effort "$TRIAGE_EFFORT" --tools "" >/dev/null
+  log "fixture: spec check ran on account ${ACCOUNT_ID:-main}: $(tail -1 "$FAKE_CLAUDE_LOG")"
   [[ $(fx '.triage | type') == object ]] || return 1
   fx '.triage | tojson'
 }
@@ -131,7 +179,7 @@ owner_task_set_type() {
 
 project_add_issue() { log "fixture: would add #$1 to project #$PROJECT_NUMBER"; }
 
-t3_effort() { fx '.t3_effort // {} | tojson'; }
+t3_effort() { fx '.t3_effort // {} | tojson | gsub("@SANDBOX@"; $s)' --arg s "$WORK_STATE_DIR"; }
 
 pr_state() { fx '.pr_states[$u] // "MERGED"' --arg u "$1"; }
 

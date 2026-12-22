@@ -8,19 +8,19 @@ LOOP="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 POLICY='Never use --squash or --rebase'
 status=0
 
-files=$(find "$LOOP/bin" "$LOOP/lib" "$LOOP/prompts" -type f ! -name '*.bak-*' ! -name 'check-merge-flags.sh')
+mapfile -t files < <(find "$LOOP/bin" "$LOOP/lib" "$LOOP/prompts" -type f ! -name '*.bak-*' ! -name 'check-merge-flags.sh')
 
 while IFS= read -r hit; do
   [[ -z "$hit" ]] && continue
   echo "FAIL: gh pr merge without --merge: $hit"
   status=1
-done < <(grep -nH 'gh pr merge' $files | grep -v -- '--merge')
+done < <(grep -nH 'gh pr merge' "${files[@]}" | grep -v -- '--merge')
 
 while IFS= read -r hit; do
   [[ -z "$hit" ]] && continue
   echo "FAIL: --squash/--rebase found: $hit"
   status=1
-done < <(grep -nHE -- '--squash|--rebase' $files | grep -vF -- "$POLICY")
+done < <(grep -nHE -- '--squash|--rebase' "${files[@]}" | grep -vF -- "$POLICY")
 
 ((status == 0)) && echo "OK: every gh pr merge uses --merge; no --squash or --rebase."
 exit $status

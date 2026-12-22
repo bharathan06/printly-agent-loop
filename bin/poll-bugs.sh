@@ -2,14 +2,17 @@
 # Hourly entry point (bugloop.timer): picks at most ONE open issue of a registered type (types.json:
 # Bug, Feature) in "Todo" on the board, first come first served by when it entered Todo, and starts
 # one T3 thread for it at the effort its effort:<level> label sets (no label, several, or an
-# unknown level: not started, Blocked); while an issue is in flight, tracks its thread (busy /
-# Limited / ended). One issue at a time across all types.
+# unknown level: not started, Blocked), on the Claude account `accounts.sh pick development` gives
+# for its claude:<id> label (none: the default account); while an issue is in flight, tracks its
+# thread (busy / Limited / ended). One issue at a time across all types.
 #
 #   poll-bugs.sh                     normal run
 #   poll-bugs.sh --dry-run           live reads, prints decisions, changes nothing
 #   poll-bugs.sh --dry-run --fixture <json>   fully offline (see lib/fixture-stubs.sh)
 set -euo pipefail
 
+# This folder (the live install or a git worktree of it), from this script's own location.
+LOOP_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 DRY_RUN=0
 FIXTURE=""
 while [[ $# -gt 0 ]]; do
@@ -23,12 +26,12 @@ done
 if [[ -n "$FIXTURE" ]]; then
   [[ $DRY_RUN == 1 ]] || { echo "--fixture needs --dry-run" >&2; exit 2; }
   export AGENTLOOP_FIXTURE=$FIXTURE
-  export DRY_SANDBOX=${DRY_SANDBOX:-/home/bharathan/projects/printly-admin/agent-loop/state/dry-run-fixture}
+  export DRY_SANDBOX=${DRY_SANDBOX:-$LOOP_ROOT/state/dry-run-fixture}
 fi
 export DRY_RUN
 
-# shellcheck source=/home/bharathan/projects/printly-admin/agent-loop/lib/common.sh
-source /home/bharathan/projects/printly-admin/agent-loop/lib/common.sh
+# shellcheck source=../lib/common.sh
+source "$LOOP_ROOT/lib/common.sh"
 LOG_TAG="poll"
 AGENTCTL="$LOOP/bin/agentctl.sh"
 
@@ -335,13 +338,14 @@ start_attempt() {
 
   local -a START_FLAGS
   read -r -a START_FLAGS <<<"$T3_START_FLAGS"
+  set_provider_flag "$ACCOUNT_PROVIDER"
   START_FLAGS+=(--option "effort=$EFFORT")
   if [[ $DRY_RUN == 1 ]]; then
     decide "would start thread \"$THREAD_TITLE\" ($TYPE, $(type_get "$TYPE" prompt)): $T3_CMD thread start ${START_FLAGS[*]} --title <title> $WORKSPACE - (prompt on stdin, $(wc -c <<<"$PROMPT") bytes)"
     printf '%s\n' "----- rendered prompt -----" "$PROMPT" "----- end prompt -----"
-    decide "would write current.json, add $LABEL_IN_PROGRESS, set Status '$STATUS_IN_PROGRESS', post the status comment (picked up · effort: $EFFORT)"
-    decide "would then check that thread really runs at effort $EFFORT (T3 run record and the live claude process)"
-    exit 0
+    decide "would write current.json, add $LABEL_IN_PROGRESS, set Status '$STATUS_IN_PROGRESS', post the status comment (picked up · effort: $EFFORT), account $ACCOUNT_NAME"
+    decide "would then check that thread really runs at effort $EFFORT on account $ACCOUNT_ID (T3 run record and the live claude process)"
+    simulated_start >/dev/null || exit 0
   fi
 
   # Hold the issue lock from before the start until the pickup is recorded (see with_issue_lock).
@@ -350,7 +354,9 @@ start_attempt() {
   export AGENTLOOP_LOCK_HELD=$N
 
   local start_out="" start_err="$WORK_STATE_DIR/last-start.err" TID=""
-  if start_out=$(t3 thread start "${START_FLAGS[@]}" --title "$THREAD_TITLE" "$WORKSPACE" - <<<"$PROMPT" 2>"$start_err"); then
+  if [[ $DRY_RUN == 1 ]]; then
+    TID=$(simulated_start)
+  elif start_out=$(t3 thread start "${START_FLAGS[@]}" --title "$THREAD_TITLE" "$WORKSPACE" - <<<"$PROMPT" 2>"$start_err"); then
     TID=$(jq -r '.threadId // empty' <<<"$start_out" 2>/dev/null || true)
   fi
   if [[ -z "$TID" ]] || ! t3_thread_show "$TID" >/dev/null; then
@@ -362,28 +368,58 @@ start_attempt() {
   # On success only
   jq -n --argjson n "$N" --arg tid "$TID" --arg branch "$BRANCH" --arg now "$(now_iso)" \
     --arg title "$TITLE" --arg url "$URL" --arg effort "$EFFORT" --arg type "$TYPE" \
-    --argjson attempt "$ATTEMPT" \
+    --argjson attempt "$ATTEMPT" --arg account "$ACCOUNT_ID" --arg account_name "$ACCOUNT_NAME" \
     '{n:$n, type:$type, thread_id:$tid, branch:$branch, title:$title, url:$url, started_at:$now,
-      effort:$effort, attempt:$attempt, limited_since:null, limited_total_s:0}' >"$CURRENT_FILE"
+      effort:$effort, attempt:$attempt, account:$account, account_name:$account_name,
+      limited_since:null, limited_total_s:0}' >"$CURRENT_FILE"
   add_label "$N" "$LABEL_IN_PROGRESS" || log "could not add $LABEL_IN_PROGRESS to #$N"
   [[ -n "$RETRY" ]] && { remove_label "$N" "$LABEL_FAILED" || log "could not remove $LABEL_FAILED from #$N"; }
   set_status "$N" "$STATUS_IN_PROGRESS" || log "could not move #$N to '$STATUS_IN_PROGRESS'"
   todo_seen_drop "$N"
-  issue_update "$N" '.type = $t' --arg t "$TYPE"
+  issue_update "$N" '.type = $t | .account = $a | .account_name = $an' --arg t "$TYPE" --arg a "$ACCOUNT_ID" --arg an "$ACCOUNT_NAME"
   "$AGENTCTL" pickup "$N" "$TID" "$BRANCH" "${RETRY:--}" "$EFFORT" ||
     log "could not post the status comment on #$N"
+  login_warnings_event "$N"
   flock -u 8
   unset AGENTLOOP_LOCK_HELD
-  log "started thread $TID for #$N \"$TITLE\" on $BRANCH · effort: $EFFORT (label effort:$EFFORT)${RETRY:+ (retry)}"
-  verify_effort "$N" "$TID" "$EFFORT"
+  log "started thread $TID for #$N \"$TITLE\" on $BRANCH · effort: $EFFORT (label effort:$EFFORT) · account: $ACCOUNT_ID${RETRY:+ (retry)}"
+  if verify_effort "$N" "$TID" "$EFFORT"; then verify_account "$N" "$TID" || true; fi
+}
+
+# set_provider_flag <instance>: the start flags' --provider becomes the picked account's T3 instance
+# (for main it is claudeAgent, so the command is the same as before accounts existed).
+set_provider_flag() {
+  local i
+  for i in "${!START_FLAGS[@]}"; do
+    if [[ "${START_FLAGS[$i]}" == --provider ]]; then
+      START_FLAGS[i + 1]=$1
+      return 0
+    fi
+  done
+  START_FLAGS+=(--provider "$1")
+}
+
+# login_warnings_event <n>: logins of the development accounts that end within 10 days, noted on
+# the picked issue's status comment once per issue and login.
+login_warnings_event() {
+  local key text
+  while IFS=$'\t' read -r key text; do
+    [[ -n "$key" ]] || continue
+    issue_state "$1" | jq -e --arg k "$key" '(.login_warned // []) | index($k)' >/dev/null && continue
+    issue_update "$1" '.login_warned = ((.login_warned // []) + [$k])' --arg k "$key"
+    "$AGENTCTL" event "$1" "⚠️ $text" || log "could not add the login warning to #$1"
+  done < <(jq -r '.warnings[]? | [.id + "@" + .login_end,
+    "The Claude login of account \(.name) ends on \(.login_end[0:10]) (in \(.days_left) days): renew it on Macserver with `\(.fix)`."] | @tsv' <<<"$ACCOUNT")
 }
 
 # verify_effort <n> <thread> <effort>: don't trust the flag; read what the thread really runs at
 # (T3's run record and the live claude process's --effort). A mismatch stops the thread and fails
 # the issue; nothing is retried at another level.
+RUN_INFO='{}'
 verify_effort() {
   local n=$1 tid=$2 want=$3 got rec proc env
   got=$(t3_effort "$tid") || got='{}'
+  RUN_INFO=$got
   rec=$(jq -r '.record // "unknown"' <<<"$got")
   proc=$(jq -r '.process // "unknown"' <<<"$got")
   env=$(jq -r '.env // empty' <<<"$got")
@@ -402,7 +438,49 @@ verify_effort() {
     decide "fail #$n: thread $tid runs at effort $proc (run record $rec${env:+, CLAUDE_CODE_EFFORT_LEVEL=$env}), but the label says $want"
     stop_thread "$tid" "$n"
     "$AGENTCTL" fail "$n" "Thread $tid started at the wrong effort (process: $proc, run record: $rec${env:+, env: $env}; label: effort:$want). Stopped; not retried." final
+    return 1
   fi
+}
+
+# verify_account <n> <thread>: like verify_effort, for the picked Claude account. T3's run record
+# must name the account's provider instance, and the live claude process must have its
+# CLAUDE_CONFIG_DIR (none for Claude's default folder). A mismatch stops the thread and fails the
+# issue; the loop never switches accounts. Uses RUN_INFO from verify_effort.
+verify_account() {
+  local n=$1 tid=$2 inst dir want_dir wrong=0
+  inst=$(jq -r '.instance // "unknown"' <<<"$RUN_INFO")
+  dir=$(jq -r 'if .configDir == null then "unknown" elif .configDir == "" then "unset" else .configDir end' <<<"$RUN_INFO")
+  [[ $dir == unknown || $dir == unset ]] || dir=$(realpath -m "$dir")
+  want_dir="unset"
+  [[ -n "$ACCOUNT_DIR" ]] && want_dir=$(realpath -m "$ACCOUNT_DIR")
+  # Claude's default folder named explicitly is still the default folder.
+  [[ $want_dir == unset && $dir == "$(realpath -m "${ACCOUNTS_DEFAULT_CLAUDE_DIR:-$HOME/.claude}")" ]] && dir="unset"
+  [[ $inst != unknown && $inst != "$ACCOUNT_PROVIDER" ]] && wrong=1
+  [[ $dir != unknown && $dir != "$want_dir" ]] && wrong=1
+  if [[ $wrong == 0 && $inst != unknown && $dir != unknown ]]; then
+    log "#$n thread $tid verified on account $ACCOUNT_ID (T3 instance: $inst; claude pid $(jq -r .pid <<<"$RUN_INFO") CLAUDE_CONFIG_DIR: $dir)"
+    "$AGENTCTL" event "$n" "Account verified: $ACCOUNT_NAME (T3 run record and the running model process)" || true
+  elif [[ $wrong == 0 ]]; then
+    log "WARNING: #$n thread $tid account could not be fully verified (wanted $ACCOUNT_ID: $ACCOUNT_PROVIDER, CLAUDE_CONFIG_DIR $want_dir; T3 instance: $inst; process: $dir)"
+    "$AGENTCTL" event "$n" "Account set to $ACCOUNT_NAME; could not be fully verified (T3 instance: $inst)" || true
+  else
+    decide "fail #$n: thread $tid runs on T3 instance $inst with CLAUDE_CONFIG_DIR $dir, but account $ACCOUNT_ID needs $ACCOUNT_PROVIDER with $want_dir"
+    stop_thread "$tid" "$n"
+    "$AGENTCTL" fail "$n" "Thread $tid started on the wrong Claude account (T3 instance: $inst, config folder $([[ $dir == "$want_dir" ]] && echo matches || echo "doesn't match"); wanted account $ACCOUNT_NAME, instance $ACCOUNT_PROVIDER). Stopped; not retried." final
+    return 1
+  fi
+}
+
+# account_not_started <why> <valid labels json>: the issue's account label can't be used, so no
+# thread: agent:failed, Blocked, and the status comment names the reason and the valid labels.
+account_not_started() {
+  local hint
+  hint=$(jq -r 'if length == 0 then "none" else join(", ") end' <<<"$2")
+  issue_update "$N" '.type = $t' --arg t "$TYPE"
+  decide "not starting #$N: $1 (valid account labels: $hint; or no label for the default account); adding $LABEL_FAILED, moving to $STATUS_FAILED"
+  "$AGENTCTL" notstarted-account "$N" "$1" "$hint"
+  todo_seen_drop "$N"
+  exit 0
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -515,6 +593,56 @@ if ! EFFORT=$(effort_from_labels "$(jq -r '.content.labels.nodes[].name' <<<"$pi
   exit 0
 fi
 decide "effort $EFFORT for #$N (label effort:$EFFORT, set by a human)"
+
+# ---------------------------------------------------------------------------------------------
+# 7b. Claude account: ONLY `accounts.sh pick development`, from the issue's claude:<id> label (none:
+# the development default). It is fixed for the whole issue. A label that can't be used (unknown,
+# several, not allowed, disabled, signed out) starts nothing: agent:failed, Blocked. A check that
+# couldn't run (timeout, tool error, broken registry) leaves the issue in Todo for the next run.
+# With no accounts.json on this machine, an unlabelled issue runs on Claude's default login as before.
+# ---------------------------------------------------------------------------------------------
+mapfile -t ACCOUNT_LABELS < <(jq -r '.content.labels.nodes[].name | select(ascii_downcase | startswith("claude:"))' <<<"$pick")
+account_args=(pick development --json)
+for l in "${ACCOUNT_LABELS[@]}"; do account_args+=(--label "$l"); done
+account_rc=0
+if [[ ! -e "${ACCOUNTS_FILE:-$LOOP/accounts.json}" && ${#ACCOUNT_LABELS[@]} == 0 ]]; then
+  account_rc=3 # no registry and no label: the path from before accounts existed, without accounts.sh
+else
+  ACCOUNT=$("$LOOP/bin/accounts.sh" "${account_args[@]}" 2>>"$LOG_DIR/$(date -u +%F).log") || account_rc=$?
+fi
+case $account_rc in
+  0) ;;
+  3)
+    if ((${#ACCOUNT_LABELS[@]} > 0)); then
+      account_not_started "there is no Claude account registry (accounts.json) on Macserver, so ${ACCOUNT_LABELS[*]} can't be used" '[]'
+    fi
+    read -r -a flags <<<"$T3_START_FLAGS"
+    for i in "${!flags[@]}"; do [[ "${flags[$i]}" == --provider ]] && fallback_provider=${flags[i + 1]:-}; done
+    ACCOUNT=$(jq -nc --arg p "${fallback_provider:-claudeAgent}" '{ok:true, id:"main", name:"Main", t3_provider:$p, config_dir:null, warnings:[]}')
+    decide "no account registry on this machine: #$N runs on Claude's default login, as before"
+    ;;
+  10 | 11 | 12 | 13 | 14)
+    account_not_started "$(jq -r .message <<<"$ACCOUNT")" "$(jq -c '.valid_labels // []' <<<"$ACCOUNT")"
+    ;;
+  20)
+    decide "could not pick a Claude account for #$N ($(jq -r '.message // empty' <<<"$ACCOUNT" 2>/dev/null || true); accounts.sh exit $account_rc): leaving it in $STATUS_TODO for the next run"
+    exit 0
+    ;;
+  *)
+    # Not the issue's fault and not temporary (broken registry, no default, accounts.sh failing):
+    # nothing changes on GitHub, and the run fails visibly (exit 1, like a failed preflight).
+    decide "ERROR: could not pick a Claude account for #$N ($(jq -r '.message // empty' <<<"${ACCOUNT:-}" 2>/dev/null || true); accounts.sh exit $account_rc): fix it with accounts.sh check / list; leaving #$N in $STATUS_TODO"
+    exit 1
+    ;;
+esac
+ACCOUNT_ID=$(jq -r .id <<<"$ACCOUNT")
+ACCOUNT_NAME=$(jq -r .name <<<"$ACCOUNT")
+ACCOUNT_PROVIDER=$(jq -r .t3_provider <<<"$ACCOUNT")
+ACCOUNT_DIR=$(jq -r '.config_dir // empty' <<<"$ACCOUNT")
+decide "account $ACCOUNT_ID ($ACCOUNT_NAME, T3 instance $ACCOUNT_PROVIDER) for #$N ($( ((${#ACCOUNT_LABELS[@]})) && echo "label ${ACCOUNT_LABELS[0]}" || echo "no account label: the default"))"
+while IFS= read -r w; do
+  if [[ -n "$w" ]]; then log "WARNING: $w"; fi
+done < <(jq -r '.warnings[]? | "the Claude login of account \(.id) ends \(.login_end) (in \(.days_left) days): run \(.fix)"' <<<"$ACCOUNT")
 
 # The spec gate (spec_gate types only): one triage call checks the description; it never sets effort.
 if [[ $(type_get "$TYPE" spec_gate) == true ]]; then

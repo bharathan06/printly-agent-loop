@@ -28,15 +28,18 @@
 #                        🟡 picked up · effort: <level> (called by the poller)
 #   agentctl.sh notstarted <n> "<what was found>"
 #                        ❌ not started: no/several/unknown effort labels; agent:failed, Blocked (poller)
+#   agentctl.sh notstarted-account <n> "<reason>" "<valid labels>"
+#                        ❌ not started: the claude:<id> account label can't be used; agent:failed,
+#                        Blocked (poller)
 #
 # Every subcommand re-renders the single status comment and is safe to repeat.
 set -euo pipefail
 
-# shellcheck source=/home/bharathan/projects/printly-admin/agent-loop/lib/common.sh
-source /home/bharathan/projects/printly-admin/agent-loop/lib/common.sh
+# shellcheck source=../lib/common.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
 LOG_TAG="agentctl"
 
-usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 [[ $# -ge 2 ]] || usage
 cmd=$1
@@ -121,7 +124,7 @@ do_pickup() {
   [[ -n "$effort" ]] && text="$text · effort: $effort"
   issue_update "$n" '.status = "picked" | .step = "Picked up by Macserver" | .thread_id = $thread
       | .branch = $branch | del(.reason, .web_pr, .api_pr, .promote, .promote_started, .ci, .verified, .requirements,
-          .paused_until, .escalating_to, .task_number, .task_title, .attempts_total, .effort_reason)
+          .paused_until, .escalating_to, .task_number, .task_title, .attempts_total, .effort_reason, .not_started_line)
       | .attempt = (((.attempts // []) | length) + 1)
       | if $effort == "" then del(.effort) else .effort = $effort end
       | .timeline += [{t:$now, text:$text}]' \
@@ -132,18 +135,37 @@ do_pickup() {
 
 # The effort gate: no thread was started. The owner fixes the labels and moves the issue back.
 do_notstarted() {
-  local found=$1
+  local what=$1
   issue_update "$n" '.status = "not_started" | .step = "Not started: needs exactly one effort label"
       | .thread_id = null | .branch = null
       | del(.reason, .web_pr, .api_pr, .promote, .promote_started, .ci, .verified, .requirements, .paused_until,
-          .escalating_to, .task_number, .task_title, .effort, .attempts_total, .effort_reason)
+          .escalating_to, .task_number, .task_title, .effort, .attempts_total, .effort_reason, .not_started_line,
+          .account, .account_name)
       | ("Not started: " + $found + ". Needs exactly one effort label.") as $text | '"$TIMELINE" \
-    --arg found "$found"
+    --arg found "$what"
   sync_comment "$n"
   set_status "$n" "$STATUS_FAILED" || log "#$n notstarted: board update failed"
   add_label "$n" "$LABEL_FAILED"
   remove_label "$n" "$LABEL_IN_PROGRESS"
-  log "#$n not started: $found"
+  log "#$n not started: $what"
+}
+
+# The account gate: no thread was started. The owner fixes the claude:<id> label and moves it back.
+do_notstarted_account() {
+  local why=$1 valid=$2
+  issue_update "$n" '.status = "not_started" | .step = "Not started: the Claude account label can\u0027t be used"
+      | .not_started_line = ("❌ Not started: " + $why + ". Valid account labels: " + $valid
+          + " (or none, for the default account). Fix the label, remove agent:failed, move back to Todo.")
+      | .thread_id = null | .branch = null
+      | del(.reason, .web_pr, .api_pr, .promote, .promote_started, .ci, .verified, .requirements, .paused_until,
+          .escalating_to, .task_number, .task_title, .attempts_total, .effort_reason, .account, .account_name)
+      | ("Not started: " + $why + ".") as $text | '"$TIMELINE" \
+    --arg why "$why" --arg valid "$valid"
+  sync_comment "$n"
+  set_status "$n" "$STATUS_FAILED" || log "#$n notstarted-account: board update failed"
+  add_label "$n" "$LABEL_FAILED"
+  remove_label "$n" "$LABEL_IN_PROGRESS"
+  log "#$n not started: $why"
 }
 
 # Copies the thread's RCA notes into state/issues/, one file per attempt (never overwritten by a
@@ -197,7 +219,8 @@ do_complete() {
 record_attempt() {
   local kind=$1 reason=$2
   issue_update "$n" '.attempts = ((.attempts // []) + [{attempt:(.attempt // 1), effort:(.effort // "unknown"),
-      thread_id:(.thread_id // ""), t:$now, kind:$kind, reason:$reason, notes:(.notes // null)}]) | del(.notes)' \
+      account:(.account // "main"), thread_id:(.thread_id // ""), t:$now, kind:$kind, reason:$reason,
+      notes:(.notes // null)}]) | del(.notes)' \
     --arg kind "$kind" --arg reason "$reason"
 }
 
@@ -452,6 +475,7 @@ run() {
     resumed) do_resumed "${1:-}" ;;
     pickup) [[ $# -ge 2 && $# -le 4 ]] || usage; do_pickup "$@" ;;
     notstarted) [[ $# -eq 1 ]] || usage; do_notstarted "$1" ;;
+    notstarted-account) [[ $# -eq 2 ]] || usage; do_notstarted_account "$1" "$2" ;;
     promote) [[ $# -eq 0 ]] || usage; do_promote ;;
     notes) [[ $# -eq 1 ]] || usage; do_notes "$1" ;;
     complete) do_complete ;;

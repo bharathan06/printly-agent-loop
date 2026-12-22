@@ -12,3 +12,8 @@ setup/*.log
 # and the Chromium libs step in setup/needs-sudo.sh
 vendor/node_modules/
 vendor/chromium-libs/
+
+# Claude account registry: machine-local (see accounts.example.json), with its lock and backups
+accounts.json
+accounts.json.*
+accounts-backups/

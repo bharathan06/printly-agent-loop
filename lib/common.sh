@@ -3,7 +3,8 @@
 # logging, gh/GraphQL helpers, per-issue state and the single status comment. Sourced by bin/poll-bugs.sh and bin/agentctl.sh.
 set -euo pipefail
 
-LOOP_DIR=/home/bharathan/projects/printly-admin/agent-loop
+# This folder (the live install or a git worktree of it), from this file's own location.
+LOOP_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 # ---------------------------------------------------------------------------------------------
 # Environment: systemd and T3 threads give a bare or different environment, so set it up here.
@@ -22,7 +23,7 @@ if command -v node >/dev/null 2>&1; then NODE_BIN_DIR=$(dirname "$(command -v no
 export PATH="$HOME/.local/bin:$NODE_BIN_DIR:/usr/local/go/bin:$HOME/go/bin:/usr/local/bin:/usr/bin:/bin"
 export TZ_DISPLAY="Asia/Kolkata"
 
-# shellcheck source=/home/bharathan/projects/printly-admin/agent-loop/config.env
+# shellcheck source=../config.env
 source "$LOOP_DIR/config.env"
 
 DRY_RUN=${DRY_RUN:-0}
@@ -387,7 +388,7 @@ render_comment() {
         status_line="✅ Completed. Owner action required to take effect: #$(jq -r .task_number <<<"$state")"
       ;;
     failed) status_line="❌ Could not complete" ;;
-    not_started) status_line="$NOT_STARTED_LINE" ;;
+    not_started) status_line=$(jq -r --arg d "$NOT_STARTED_LINE" '.not_started_line // $d' <<<"$state") ;;
   esac
   local owner_row=""
   if [[ -n $(jq -r '.task_number // empty' <<<"$state") ]]; then
@@ -400,6 +401,11 @@ render_comment() {
   local effort_row=""
   if [[ -n $(jq -r '.effort // empty' <<<"$state") ]]; then
     effort_row=$(jq -r '"| Effort | \(.effort) (label effort:\(.effort), set by a human) |"' <<<"$state")
+  fi
+  # The account that runs the issue; state from before accounts existed means main.
+  local account_row=""
+  if [[ -n $(jq -r '.account_name // .thread_id // empty' <<<"$state") ]]; then
+    account_row=$(jq -r '"| Account | \(.account_name // "Main" | gsub("\\|"; "/")) |"' <<<"$state")
   fi
   local requirements_row=""
   if [[ $(type_get "$type" requirements_row) == true ]]; then
@@ -422,6 +428,7 @@ $STATUS_MARKER
 |---|---|
 | T3 thread | $(jq -r '.thread_id // "—"' <<<"$state") |
 ${effort_row}
+${account_row}
 | Branch | \`$(jq -r '.branch // "—"' <<<"$state")\` |
 | Web PR → $BASE_BRANCH | $(jq -r '.web_pr // "—"' <<<"$state") |
 | Web PR → $PROMOTE_BRANCH | $(promote_cell web "$state") |
@@ -527,12 +534,15 @@ effort_from_labels() {
     echo "${found[0]#effort:}"
     return 0
   fi
-  if ((${#found[@]} == 0)); then echo "none"; else (IFS=,; echo "${found[*]}" | sed 's/,/, /g'); fi
+  local joined
+  joined=$(IFS=,; echo "${found[*]}")
+  if ((${#found[@]} == 0)); then echo "none"; else echo "${joined//,/, }"; fi
   return 1
 }
 
 # t3_effort <thread id>: what the started thread really runs at. Prints
-# {"record":..,"process":..,"env":..,"sessionId":..} from T3's run record and the live model process.
+# {"record":..,"process":..,"env":..,"instance":..,"configDir":..,"sessionId":..} from T3's run record
+# and the live model process (effort, provider instance, CLAUDE_CONFIG_DIR).
 t3_effort() { node "$LOOP/lib/t3-effort.mjs" "$1" "$T3_STATE_DB" "${2:-90}"; }
 
 # fetch_attachments <n> <body>: downloads the files attached to the issue description (GitHub
@@ -599,10 +609,21 @@ triage_issue() {
   # Attachments go in last, with "{{" defused, so their text can't fake a placeholder.
   prompt=$(jq -Rrs --arg A "$att" 'gsub("\\{\\{ATTACHMENTS\\}\\}"; $A)' <<<"$prompt")
   schema='{"type":"object","properties":{"spec_sufficient":{"type":"boolean"},"missing":{"type":"array","items":{"type":"string"}}},"required":["spec_sufficient","missing"],"additionalProperties":false}'
-  out=$(cd "$WORK_STATE_DIR" && timeout 600 "$TRIAGE_CMD" -p --model "$TRIAGE_MODEL" --effort "$TRIAGE_EFFORT" \
+  out=$(cd "$WORK_STATE_DIR" && account_cmd timeout 600 "$TRIAGE_CMD" -p --model "$TRIAGE_MODEL" --effort "$TRIAGE_EFFORT" \
     --tools "" --strict-mcp-config --no-session-persistence --output-format json --json-schema "$schema" \
     <<<"$prompt" 2>/dev/null) || return 1
   jq -ec '.structured_output | select(.spec_sufficient | type == "boolean") | {spec_sufficient, missing:(.missing // [])}' <<<"$out"
+}
+
+# account_cmd <command...>: runs it on the issue's Claude account (ACCOUNT_DIR, set by the poller from
+# `accounts.sh pick`). Claude's default folder (main) runs it exactly as before; any other account
+# gets its CLAUDE_CONFIG_DIR, with the variables that would override that login removed.
+account_cmd() {
+  if [[ -z "${ACCOUNT_DIR:-}" ]]; then
+    "$@"
+  else
+    env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR="$ACCOUNT_DIR" "$@"
+  fi
 }
 
 # previous_findings <n>: earlier attempts' outcomes and saved RCA notes, for the next prompt.
@@ -648,6 +669,10 @@ t3_active_loop_threads() {
 }
 
 t3_send() { t3 thread send "$1" "$2" >/dev/null; }
+
+# simulated_start: offline tests only (fixture-stubs.sh) print the thread id of a pretend start, so
+# the pickup and the effort and account checks run too. A real run never simulates.
+simulated_start() { return 1; }
 
 # stop_thread <thread id> <n>: the CLI has no interrupt, so tell a stalled thread to stand down.
 # Only for threads still running: a message to a finished thread would start a new turn.
@@ -758,6 +783,6 @@ promote_status() {
 
 # Offline tests: `--dry-run --fixture <json>` replaces every GitHub read with fixture data.
 if [[ $DRY_RUN == 1 && -n "${AGENTLOOP_FIXTURE:-}" ]]; then
-  # shellcheck source=/home/bharathan/projects/printly-admin/agent-loop/lib/fixture-stubs.sh
+  # shellcheck source=fixture-stubs.sh
   source "$LOOP_DIR/lib/fixture-stubs.sh"
 fi

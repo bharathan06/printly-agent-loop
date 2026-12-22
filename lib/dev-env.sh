@@ -3,7 +3,7 @@
 #   source /home/bharathan/projects/printly-admin/agent-loop/lib/dev-env.sh
 # Local-only workarounds; none of this belongs in either repo.
 
-VENDOR=/home/bharathan/projects/printly-admin/agent-loop/vendor
+VENDOR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/vendor"
 
 # Node 24 from nvm, corepack's pnpm without the download prompt.
 export NVM_DIR="$HOME/.nvm"

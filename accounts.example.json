@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "accounts": {
+    "main": { "name": "Main", "auth": "subscription", "t3_provider": "claudeAgent", "config_dir": null, "enabled": true },
+    "second": { "name": "Second", "auth": "subscription", "t3_provider": "claude_second", "config_dir": "/home/<user>/.claude-accounts/second", "enabled": true }
+  },
+  "uses": {
+    "development": { "mode": "label", "accounts": ["main", "second"], "default": "main" },
+    "rate-analysis": { "mode": "fixed", "account": null }
+  }
+}

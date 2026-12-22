@@ -59,7 +59,7 @@
           "t": "2026-12-04T09:00:00Z",
           "kind": "final",
           "reason": "review gate rejected 3 times",
-          "notes": "/home/bharathan/projects/printly-admin/agent-loop/state/dry-run-fixture/issues/12-attempt1-notes.md"
+          "notes": "@SANDBOX@/issues/12-attempt1-notes.md"
         }
       ]
     }

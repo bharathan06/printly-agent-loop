@@ -4,7 +4,7 @@
 # Nothing here touches GitHub, T3 or the real state/ (dry runs use state/dry-run-fixture/).
 set -euo pipefail
 
-LOOP=/home/bharathan/projects/printly-admin/agent-loop
+LOOP=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 FIX="$LOOP/tests/fixtures"
 OUT="$LOOP/tests/out"
 mkdir -p "$FIX" "$OUT"
@@ -209,7 +209,8 @@ check effort-feature-none 0 'not starting #20: effort labels found: none' "$NOT_
   '!spec for #20' '!Spec needed' '!would start'
 
 # --- no automatic retries: every failure is final, the effort is never changed ---------------------
-SANDBOX_ISSUES="$LOOP/state/dry-run-fixture/issues"
+# @SANDBOX@ is replaced with the dry-run sandbox when the fixture seeds state (keeps fixtures path-free).
+SANDBOX_ISSUES="@SANDBOX@/issues"
 BUSY_12=$(item I1 12 "Login broken" "In Progress" Bug OPEN 2026-11-01T00:00:00Z agent:in-progress,effort:high)
 CUR_HIGH=$(jq -c '. + {title:"Login broken", url:"https://github.com/tester/printly-admin-web/issues/12", effort:"high", attempt:1}' <<<"$CURRENT")
 STATE_HIGH='{"n":12,"timeline":[],"status":"working","thread_id":"mcp:thread-12","branch":"bugfix/12-login-button-doesn-t-work","effort":"high","attempt":1}'
@@ -696,6 +697,190 @@ fixture feature-retry "$(jq -nc --argjson s "$STATE_FEAT" --argjson t "$SPEC_OK"
 check feature-retry 0 'picked #20 .* \(retry\)' '--option effort=max --title' 'This is attempt 2 on this issue\. Your thinking effort is max\.' \
   'would start thread "Feature #20: Add customer notes field!" \(Feature, prompts/feature-thread.md\)' \
   'use the SAME branch feature/20-add-customer-notes-field' '^You are the Macserver feature agent'
+
+# --- Claude accounts: the claude:<id> label picks the account (accounts.sh pick development) ------
+# The registry: main (Claude's default folder), second, and rater (assigned only to rate-analysis).
+REG=$(jq -nc '{version:1, accounts:{
+    main:{name:"Main", auth:"subscription", t3_provider:"claudeAgent", config_dir:null, enabled:true},
+    second:{name:"Second", auth:"subscription", t3_provider:"claude_second", config_dir:"@SANDBOX@/fx-accounts/second", enabled:true},
+    rater:{name:"Rater", auth:"subscription", t3_provider:"claude_rater", config_dir:"@SANDBOX@/fx-accounts/rater", enabled:true}},
+  uses:{development:{mode:"label", accounts:["main","second"], default:"main"}, "rate-analysis":{mode:"fixed", account:"rater"}}}')
+SANDBOX="$LOOP/state/dry-run-fixture"
+bug12() { item I1 12 "Login broken" Todo Bug OPEN 2026-11-01T00:00:00Z "effort:high${1:+,$1}"; }
+MAIN_FLAGS='--provider claudeAgent --model claude-opus-5-5 --json --option effort=high --title'
+SECOND_FLAGS='--provider claude_second --model claude-opus-5-5 --json --option effort=high --title'
+ACCT_NOT_STARTED='would move #12 .* -> .Blocked.'
+
+# No label: the development default (main), with exactly the start command used before accounts.
+fixture acct-none "$(jq -nc --argjson i "[$(bug12)]" --argjson r "$REG" '{project_items:$i, accounts:$r}')"
+check acct-none 0 'account main \(Main, T3 instance claudeAgent\) for #12 \(no account label: the default\)' \
+  "$MAIN_FLAGS" 'post the status comment \(picked up · effort: high\), account Main' '!claude_second' '!agent:failed'
+
+fixture acct-main "$(jq -nc --argjson i "[$(bug12 claude:main)]" --argjson r "$REG" '{project_items:$i, accounts:$r}')"
+check acct-main 0 'account main \(Main, T3 instance claudeAgent\) for #12 \(label claude:main\)' "$MAIN_FLAGS" '!claude_second'
+
+fixture acct-second-bug "$(jq -nc --argjson i "[$(bug12 claude:second)]" --argjson r "$REG" '{project_items:$i, accounts:$r}')"
+check acct-second-bug 0 'account second \(Second, T3 instance claude_second\) for #12 \(label claude:second\)' "$SECOND_FLAGS" \
+  'would start thread "Bug #12: Login broken"' 'would then check that thread really runs at effort high on account second' \
+  '!--provider claudeAgent' '!agent:failed'
+
+# A Feature on second: the spec check (claude -p) runs on second's folder, then the thread on its instance.
+FEAT_20_SECOND=$(item I20 20 "Add customer notes field!" Todo Feature OPEN 2026-11-25T00:00:00Z effort:high,claude:second)
+fixture acct-second-feature "$(jq -nc --argjson i "[$FEAT_20_SECOND]" --argjson r "$REG" --argjson t "$SPEC_OK" \
+  '{project_items:$i, accounts:$r, triage:$t}')"
+check acct-second-feature 0 'account second \(Second, T3 instance claude_second\) for #20 \(label claude:second\)' \
+  "fixture: spec check ran on account second: CLAUDE_CONFIG_DIR=$SANDBOX/fx-accounts/second leaked=\\[\\] args=-p" \
+  'spec for #20 is sufficient' 'would start thread "Feature #20: Add customer notes field!"' "$SECOND_FLAGS" '!--provider claudeAgent'
+# ... and an unlabelled Feature's spec check runs on main, with CLAUDE_CONFIG_DIR unset as before.
+fixture acct-main-feature "$(jq -nc --argjson i "[$FEAT_20]" --argjson r "$REG" --argjson t "$SPEC_OK" '{project_items:$i, accounts:$r, triage:$t}')"
+check acct-main-feature 0 'fixture: spec check ran on account main: CLAUDE_CONFIG_DIR=<unset> leaked=\[\] args=-p' "$MAIN_FLAGS"
+
+# Labels that can't be used: no thread, agent:failed, Blocked; the comment names the reason and the valid labels.
+VALID='Valid account labels: claude:main, claude:second \(or none, for the default account\)\. Fix the label, remove agent:failed, move back to Todo\.$'
+for c in "unknown|claude:third|unknown account label claude:third" \
+  "several|claude:main,claude:second|several account labels: claude:main claude:second; use at most one" \
+  "not-allowed|claude:rater|account rater isn.t allowed for development" \
+  "case|Claude:Second|unknown account label Claude:Second"; do
+  IFS='|' read -r name labels why <<<"$c"
+  fixture "acct-$name" "$(jq -nc --argjson i "[$(bug12 "$labels")]" --argjson r "$REG" '{project_items:$i, accounts:$r}')"
+  check "acct-$name" 0 "not starting #12: $why \\(valid account labels: claude:main, claude:second; or no label for the default account\\)" \
+    "^\\*\\*Status:\\*\\* ❌ Not started: $why\\. $VALID" "$ACCT_NOT_STARTED" 'would add label agent:failed to #12' \
+    'queue: #12 left Todo$' '!would start' '!--provider'
+done
+
+# Disabled: refused (and no longer a valid label).
+fixture acct-disabled "$(jq -nc --argjson i "[$(bug12 claude:second)]" --argjson r "$REG" \
+  '{project_items:$i, accounts:($r | .accounts.second.enabled = false)}')"
+check acct-disabled 0 'not starting #12: account second is disabled \(valid account labels: claude:main;' \
+  '❌ Not started: account second is disabled\. Valid account labels: claude:main \(or none' "$ACCT_NOT_STARTED" '!would start'
+
+# Signed out: refused like a bad label.
+fixture acct-signed-out "$(jq -nc --argjson i "[$(bug12 claude:second)]" --argjson r "$REG" \
+  '{project_items:$i, accounts:$r, claude_auth:{second:"signed_out"}}')"
+check acct-signed-out 0 'not starting #12: account second is signed out \(signed out\)' "$ACCT_NOT_STARTED" \
+  'would add label agent:failed to #12' '!would start'
+
+# The check itself failed (timeout, tool error): not "signed out". Nothing changes; #12 stays in Todo.
+fixture acct-check-failed "$(jq -nc --argjson i "[$(bug12 claude:second)]" --argjson r "$REG" \
+  '{project_items:$i, accounts:$r, claude_auth:{second:"fail"}}')"
+check acct-check-failed 0 'could not pick a Claude account for #12 \(couldn.t check account second: could not read the login state.*accounts.sh exit 20\): leaving it in Todo for the next run' \
+  '!agent:failed' '!Blocked' '!would start' '!left Todo'
+check_seen acct-check-failed-keeps-queue 'has("12")'
+
+# A broken registry: also a temporary stop (nothing on GitHub changes), never another account.
+fixture acct-registry-invalid "$(jq -nc --argjson i "[$(bug12)]" --argjson r "$REG" \
+  '{project_items:$i, accounts:($r | .accounts.second.auth = "api_key")}')"
+check acct-registry-invalid 1 'ERROR: could not pick a Claude account for #12 \(registry invalid: second: auth "api_key" is not supported .*exit 4\): fix it with accounts.sh check / list; leaving #12 in Todo' \
+  '!would start' '!agent:failed'
+# No default for development: the same visible stop, never another account.
+fixture acct-unassigned "$(jq -nc --argjson i "[$(bug12)]" --argjson r "$REG" '{project_items:$i, accounts:($r | .uses.development.default = null)}')"
+check acct-unassigned 1 'ERROR: could not pick a Claude account for #12 \(development has no default account .*exit 15\)' '!would start' '!agent:failed'
+check_seen acct-unassigned-keeps-queue 'has("12")'
+# A registry made only by `accounts.sh add` (main allowed and the default): unlabelled runs on main.
+fixture acct-add-only "$(jq -nc --argjson i "[$(bug12)]" '{project_items:$i, accounts:{version:1,
+  accounts:{main:{name:"Main", auth:"subscription", t3_provider:"claudeAgent", config_dir:null, enabled:true},
+    second:{name:"Second", auth:"subscription", t3_provider:"claude_second", config_dir:"@SANDBOX@/fx-accounts/second", enabled:true}},
+  uses:{development:{mode:"label", accounts:["main"], default:"main"}, "rate-analysis":{mode:"fixed", account:null}}}}')"
+check acct-add-only 0 'account main \(Main, T3 instance claudeAgent\) for #12 \(no account label: the default\)' "$MAIN_FLAGS"
+
+# No accounts.json on the machine: unlabelled runs exactly as before; a claude:* label is refused.
+fixture acct-no-registry "$(jq -nc --argjson i "[$(bug12)]" '{project_items:$i}')"
+check acct-no-registry 0 "no account registry on this machine: #12 runs on Claude's default login, as before" "$MAIN_FLAGS" '!agent:failed'
+fixture acct-no-registry-label "$(jq -nc --argjson i "[$(bug12 claude:second)]" '{project_items:$i}')"
+check acct-no-registry-label 0 'not starting #12: there is no Claude account registry \(accounts.json\) on Macserver, so claude:second can.t be used \(valid account labels: none;' \
+  "$ACCT_NOT_STARTED" '!would start'
+
+# Old current.json (from before accounts) without an account: the gate works as before.
+fixture acct-old-current "$(jq -nc --argjson c "$CURRENT" --argjson t "$(thread running)" --argjson i "[$(bug12 claude:second)]" --argjson r "$REG" \
+  '{current:$c, thread:$t, project_items:$i, accounts:$r, labels:{"12":["agent:in-progress"]}}')"
+check acct-old-current 0 'busy with #12 \(thread mcp:thread-12 running' '!picked' '!account '
+CTL_ARGS=(step 12 "Fixing")
+fixture acct-old-state "$(jq -nc --argjson c "$CUR_HIGH" --argjson s "$STATE_HIGH" '{current:$c, issue_state:{"12":$s}}')"
+check acct-old-state 0 '^\| Effort \| high' '^\| Account \| Main \|$'
+CTL_ARGS=()
+# The effort gate refusing a re-queued issue drops the old attempt's Account row.
+fixture acct-effort-clears "$(jq -nc --argjson i "[$(item I1 12 'Login broken' Todo Bug OPEN 2026-11-01T00:00:00Z claude:second)]" --argjson r "$REG" \
+  --argjson s "$(jq -c '. + {account:"second", account_name:"Second", status:"failed"}' <<<"$STATE_HIGH")" '{project_items:$i, accounts:$r, issue_state:{"12":$s}}')"
+check acct-effort-clears 0 'not starting #12: effort labels found: none' '!\| Account \|' '!account second \('
+
+# A usage-limit pause on second resumes the same thread (same account); nothing is picked or started.
+CUR_SECOND=$(jq -c '. + {account:"second", account_name:"Second"}' <<<"$CUR_HIGH")
+fixture acct-limit-second "$(jq -nc --argjson c "$CUR_SECOND" --argjson t "$(thread failed "$LIMIT_ERR")" --argjson r "$REG" \
+  --argjson s "$(jq -c '. + {account:"second", account_name:"Second"}' <<<"$STATE_HIGH")" \
+  '{current:($c | .limited_since = "2026-12-04T07:27:00Z" | .paused_for = "2026-12-04T09:40:00.000Z" | .pause_open = true),
+    thread:$t, accounts:$r, issue_state:{"12":$s}, labels:{"12":["agent:in-progress"]}}')"
+check acct-limit-second 0 'would resume thread mcp:thread-12 with: Your usage limit has reset' 'DECISION: paused #12' \
+  '!would start' '!account second \(' '!--provider'
+fixture acct-limit-second-first "$(jq -nc --argjson c "$CUR_SECOND" --argjson t "$(thread failed "$LIMIT_ERR")" --argjson r "$REG" \
+  --argjson s "$(jq -c '. + {account:"second", account_name:"Second"}' <<<"$STATE_HIGH")" \
+  '{current:$c, thread:$t, accounts:$r, issue_state:{"12":$s}, labels:{"12":["agent:in-progress"]}}')"
+check acct-limit-second-first 0 'Paused: usage limit, resumes at' '^\| Account \| Second \|$' '!would start'
+if jq -e '.account == "second"' "$SANDBOX/current.json" >/dev/null 2>&1; then
+  echo "PASS acct-limit-keeps-account"; pass=$((pass + 1))
+else
+  echo "FAIL acct-limit-keeps-account ($(cat "$SANDBOX/current.json" 2>/dev/null))"; fail=$((fail + 1))
+fi
+
+# After a (simulated) start: the pickup records the account, the comment shows it, and the thread
+# is checked against it (T3's run record and the live process).
+RUN_MAIN='{"record":"high","process":"high","env":null,"instance":"claudeAgent","configDir":"","pid":42}'
+RUN_SECOND='{"record":"high","process":"high","env":null,"instance":"claude_second","configDir":"@SANDBOX@/fx-accounts/second","pid":43}'
+started() { # started <label> <t3_effort json> [extra jq object]
+  local extra=${3:-'{}'}
+  jq -nc --argjson i "[$(bug12 "$1")]" --argjson r "$REG" --argjson t "$(thread running)" --argjson e "$2" --argjson x "$extra" \
+    '{project_items:$i, accounts:$r, started_thread:"mcp:thread-12", thread:$t, t3_effort:$e} + $x'
+}
+fixture acct-started-second "$(started claude:second "$RUN_SECOND")"
+check acct-started-second 0 '^\| Account \| Second \|$' 'started thread mcp:thread-12 for #12 .* account: second' \
+  '#12 thread mcp:thread-12 verified at effort high' '#12 thread mcp:thread-12 verified on account second \(T3 instance: claude_second' \
+  'Account verified: Second \(T3 run record and the running model process\)' '!send STOP' '!-> .Blocked.'
+if jq -e '.account == "second" and .account_name == "Second"' "$SANDBOX/current.json" >/dev/null 2>&1 &&
+  jq -e '.account == "second"' "$SANDBOX/issues/12.json" >/dev/null 2>&1; then
+  echo "PASS acct-started-records-account"; pass=$((pass + 1))
+else
+  echo "FAIL acct-started-records-account"; fail=$((fail + 1))
+fi
+fixture acct-started-main "$(started "" "$RUN_MAIN")"
+check acct-started-main 0 '^\| Account \| Main \|$' 'verified on account main \(T3 instance: claudeAgent; claude pid 42 CLAUDE_CONFIG_DIR: unset\)' '!send STOP'
+# main's process with Claude's default folder named explicitly is still main.
+fixture acct-started-main-explicit "$(started "" "$(jq -c '.configDir = "@SANDBOX@/fx-claude-main/"' <<<"$RUN_MAIN")")"
+check acct-started-main-explicit 0 'verified on account main' '!send STOP'
+
+# Mismatch: the thread came up on main's instance and folder, but the label says second: stopped, failed.
+fixture acct-mismatch "$(started claude:second "$RUN_MAIN")"
+check acct-mismatch 0 'fail #12: thread mcp:thread-12 runs on T3 instance claudeAgent with CLAUDE_CONFIG_DIR unset, but account second needs claude_second' \
+  'would send STOP to thread mcp:thread-12 for #12' 'Thread mcp:thread-12 started on the wrong Claude account \(T3 instance: claudeAgent, config folder doesn.t match; wanted account Second, instance claude_second\)' \
+  "would move #12 .* -> .Blocked." '!Account verified'
+# Right instance, wrong folder in the live process: also a mismatch.
+fixture acct-mismatch-dir "$(started claude:second "$(jq -c '.configDir = "/elsewhere"' <<<"$RUN_SECOND")")"
+check acct-mismatch-dir 0 'runs on T3 instance claude_second with CLAUDE_CONFIG_DIR /elsewhere, but account second needs' 'would send STOP' '!Account verified'
+# The process ended before it could be read: a warning, not a failure.
+fixture acct-unverified "$(started claude:second '{"record":"high","process":null,"env":null,"instance":"claude_second","configDir":null}')"
+check acct-unverified 0 'Account set to Second; could not be fully verified \(T3 instance: claude_second\)' '!send STOP' '!-> .Blocked.'
+
+# A login that ends within 10 days: a warning in the log, and once on the picked issue's comment.
+fixture acct-login-warning "$(started claude:second "$RUN_SECOND" '{"login_ends":{"second":"2026-12-10T12:00:00Z","main":"2027-03-01T00:00:00Z"}}')"
+check acct-login-warning 0 'WARNING: the Claude login of account second ends 2026-12-10T12:00:00Z \(in 6 days\): run accounts.sh login second' \
+  '⚠️ The Claude login of account Second ends on 2026-12-10 \(in 6 days\): renew it on Macserver with `accounts.sh login second`\.' \
+  '!login of account Main'
+if [[ $(grep -c '⚠️ The Claude login of account Second' "$SANDBOX/issues/12.json") == 1 ]]; then
+  echo "PASS acct-login-warning-once"; pass=$((pass + 1))
+else
+  echo "FAIL acct-login-warning-once"; fail=$((fail + 1))
+fi
+# Already warned on this issue about this login (an earlier pickup): not added again.
+fixture acct-login-warned "$(started claude:second "$RUN_SECOND" "$(jq -nc --argjson s "$STATE_HIGH" '{login_ends:{second:"2026-12-10T12:00:00Z"},
+  issue_state:{"12":($s | .status = "failed" | .login_warned = ["second@2026-12-10T12:00:00Z"])}}')")"
+check acct-login-warned 0 'WARNING: the Claude login of account second ends' '!⚠️ The Claude login'
+
+# --- accounts.sh itself (temporary folders, fake claude, fake gh) --------------------------------
+acct_out=$(bash "$LOOP/tests/test-accounts.sh" 2>&1) || true
+echo "$acct_out"
+acct_pass=$(sed -nE 's/^accounts: passed ([0-9]+), failed ([0-9]+)$/\1/p' <<<"$acct_out")
+acct_fail=$(sed -nE 's/^accounts: passed ([0-9]+), failed ([0-9]+)$/\2/p' <<<"$acct_out")
+[[ -n "$acct_pass" ]] || { echo "FAIL test-accounts.sh did not finish"; acct_pass=0; acct_fail=1; }
+pass=$((pass + acct_pass))
+fail=$((fail + acct_fail))
 
 echo
 echo "passed $pass, failed $fail"
