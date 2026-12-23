@@ -93,7 +93,7 @@ tc add 0 'Account second \("Second"\) is set up' 'T3 instance claude_second' 'It
   "^  $LOOP/bin/accounts.sh login second$" -- add second "Second"
 assert add-registry reg '.accounts.main == {name:"Main", auth:"subscription", t3_provider:"claudeAgent", config_dir:null, enabled:true}
   and .accounts.second.t3_provider == "claude_second" and .accounts.second.enabled == true
-  and .uses.development == {mode:"label", accounts:["main"], default:"main"} and .uses["rate-analysis"] == {mode:"fixed", account:null}'
+  and .uses.development == {mode:"label", accounts:["main"], default:"main"} and .uses["rate-analysis"] == {mode:"fixed", account:null} and .uses["model-hunt"] == {mode:"user", users:{}}'
 # A registry made only by add keeps unlabelled development on main, as before accounts existed.
 tc add-only-pick 0 '"ok":true,"id":"main"' -- pick development --json
 tc add-only-second-unallowed 12 '"reason":"not_allowed"' '"valid_labels":\["claude:main"\]' -- pick development --label claude:second --json
@@ -203,6 +203,81 @@ tc assign-replaces 0 'second is now the account for rate-analysis' -- assign sec
 assert assign-one reg '.uses["rate-analysis"] == {mode:"fixed", account:"second"}'
 tc assign-label-use 2 "use 'development' is label-mode" -- assign rater development
 tc assign-back 0 'rater is now the account' -- assign rater rate-analysis
+
+# --- map / user mode (model-hunt: one person, one account) -------------------------------------------
+# tcin <name> <want exit> <stdin> <pattern>... -- <args>: tc with something typed in.
+tcin() {
+  local name=$1 want=$2 typed=$3 got=0 ok=1 p
+  shift 3
+  local -a pats=()
+  while [[ $1 != -- ]]; do pats+=("$1"); shift; done
+  shift
+  printf '%s\n' "$typed" | "$A" "$@" >"$OUT/$name.out" 2>&1 || got=$?
+  [[ $got == "$want" ]] || { echo "  exit $got, wanted $want"; ok=0; }
+  for p in "${pats[@]}"; do
+    if [[ $p == !* ]]; then grep -Eq -- "${p:1}" "$OUT/$name.out" && { echo "  unexpected: ${p:1}"; ok=0; }
+    else grep -Eq -- "$p" "$OUT/$name.out" || { echo "  missing: $p"; ok=0; }; fi
+  done
+  result "$name" "$ok"
+}
+tc pick-user-none 17 '"reason":"unknown_user"' '!nobody-1' -- pick model-hunt --user nobody-1 --json
+tcin map-wrong-email 5 'third@example.test' 'signed in to a different Claude account than that email. Nothing was mapped' '!example.test' -- map second model-hunt --user admin-2
+assert map-wrong-email-unchanged reg '.uses["model-hunt"].users == {}'
+tcin map 0 ' Second@Example.test ' '^User admin-2 now runs model-hunt on account second only' '!example.test' -- map second model-hunt --user admin-2
+assert map-registry reg '.uses["model-hunt"].users | keys == ["admin-2"] and .["admin-2"].account == "second" and (.["admin-2"].identity | length) == 64'
+tcin map-repeat 0 'second@example.test' 'now runs' -- map second model-hunt --user admin-2
+tcin map-main 0 'main@example.test' 'on account main only' -- map main model-hunt --user admin-1
+tcin map-user-twice 5 'rater@example.test' 'user admin-2 already has account second' -- map rater model-hunt --user admin-2
+tcin map-account-twice 5 'second@example.test' 'account second already belongs to user admin-2 for model-hunt: one account per person' -- map second model-hunt --user admin-3
+tcin map-email-as-user 2 'x' 'never an email' -- map rater model-hunt --user rater@example.org
+tcin map-not-an-email 2 'hello' 'not an email address' -- map rater model-hunt --user admin-3
+tc map-no-email 2 'no email given' -- map rater model-hunt --user admin-3
+tc map-usage 2 'accounts.sh map' -- map rater model-hunt
+tcin map-dev 2 'x@y' "use 'development' is label-mode" -- map rater development --user admin-3
+tcin map-unknown-use 2 'x@y' "unknown use 'deploy'" -- map rater deploy --user admin-3
+tc allow-user-use 2 'use: accounts.sh map <id> model-hunt --user' -- allow rater model-hunt
+tc assign-user-use 2 'use: accounts.sh map <id> model-hunt --user' -- assign rater model-hunt
+tc pick-user 0 "\"ok\":true,\"id\":\"second\".*\"config_dir\":\"$SECOND\"" -- pick model-hunt --user admin-2 --json
+tc pick-user-main 0 '"id":"main".*"config_dir":null' -- pick model-hunt --user admin-1 --json
+tc pick-user-missing 2 'model-hunt needs --user' -- pick model-hunt --json
+tc pick-user-label 2 'picked by --user, not by --label' -- pick model-hunt --label claude:second --user admin-2
+tc pick-user-on-dev 2 'takes no --user' -- pick development --user admin-2
+# The same account can also do development, chosen by label; an account mapped only here can't.
+tc pick-both-uses 0 '"id":"second"' -- pick development --label claude:second --json
+assert map-no-label bash -c "! grep -q 'claude:rater' '$T/gh.log'"
+tc list-user 0 '^main +Main +yes +development \(default\), model-hunt \(user admin-1\)' '^second +Second +yes +development, model-hunt \(user admin-2\)' '!example.test' -- list
+# Signed out, unreadable, or signed in as someone else: refused, never another account.
+cp "$SECOND/fake-auth.json" "$T/second-ok.json"
+echo '{"loggedIn":false}' >"$SECOND/fake-auth.json"
+tc pick-user-signed-out 14 '"reason":"signed_out"' '!"id":"main"' -- pick model-hunt --user admin-2 --json
+echo '{"_fail":true}' >"$SECOND/fake-auth.json"
+tc pick-user-check-failed 20 '"reason":"check_failed"' -- pick model-hunt --user admin-2 --json
+jq '.email = "someone.else@example.test"' "$T/second-ok.json" >"$SECOND/fake-auth.json"
+tc pick-user-wrong 18 '"reason":"wrong_account"' '!example.test' -- pick model-hunt --user admin-2 --json
+tc check-wrong-person 1 'PROBLEM: signed in to a different Claude account than the one mapped to model-hunt user admin-2' -- check second
+cp "$T/second-ok.json" "$SECOND/fake-auth.json"
+jq -n '{claudeAiOauth:{refreshTokenExpiresAt:1766880000000}}' >"$SECOND/.credentials.json"  # 2025-12-28
+ACCOUNTS_NOW=2025-12-22T00:00:00Z tc pick-user-warning 0 '"id":"second".*"days_left":6' -- pick model-hunt --user admin-2 --json
+ACCOUNTS_NOW=2025-12-22T00:00:00Z tc pick-user-warning-own 0 '"id":"main".*"warnings":\[\]' -- pick model-hunt --user admin-1 --json
+rm -f "$SECOND/.credentials.json"
+# A mapped account signs in again only as the same person.
+FAKE_LOGIN_EMAIL=someone.else@example.test script -qec "$A login second" /dev/null >"$OUT/login-wrong-person.out" 2>&1
+assert login-wrong-person grep -q 'Signed second out again. Sign in with the right one' "$OUT/login-wrong-person.out"
+assert login-wrong-person-out jq -e '.loggedIn == false' "$SECOND/fake-auth.json"
+cp "$T/second-ok.json" "$SECOND/fake-auth.json"
+tc disable-mapped 5 "can't disable second: it is the model-hunt account of user admin-2 \(remove that first: accounts.sh unmap model-hunt --user admin-2\)" -- disable second
+tc remove-mapped 5 'the model-hunt account of user admin-2' -- remove second
+tc unmap 0 'User admin-2 has no account for model-hunt any more' -- unmap model-hunt --user admin-2
+tc unmap-repeat 2 'has no account for model-hunt' -- unmap model-hunt --user admin-2
+tc pick-unmapped 17 '"reason":"unknown_user"' -- pick model-hunt --user admin-2 --json
+# A registry from before user-mode uses gets the use with its first person; the rest is unchanged.
+jq 'del(.uses["model-hunt"])' "$ACCOUNTS_FILE" >"$T/x" && mv "$T/x" "$ACCOUNTS_FILE"
+cp "$ACCOUNTS_FILE" "$T/old-registry.json"
+tc old-registry-dev 0 '"id":"main"' -- pick development --json
+tc old-registry-pick 16 '"reason":"unknown_use"' -- pick model-hunt --user admin-1 --json
+tcin old-registry-map 0 'second@example.test' 'now runs' -- map second model-hunt --user admin-2
+assert old-registry-rest reg --slurpfile o "$T/old-registry.json" 'del(.uses["model-hunt"]) == $o[0]'
+tc unmap-again 0 'any more' -- unmap model-hunt --user admin-2
 
 # --- refusals: running an issue, a use's default, a use's fixed account ----------------------------
 echo '{"n":7,"account":"second"}' >"$T/state/current.json"
@@ -323,7 +398,11 @@ tc registry-bad-default 4 'default \\"nobody\\" is not one of its accounts' -- p
 jq '.accounts.rater.config_dir = .accounts.second.config_dir' "$T/good-registry.json" >"$ACCOUNTS_FILE"
 tc registry-dup-dir 4 'is used by more than one account' -- list
 jq '.uses.development.mode = "round-robin"' "$T/good-registry.json" >"$ACCOUNTS_FILE"
-tc registry-bad-mode 4 'mode must be label or fixed' -- list
+tc registry-bad-mode 4 'mode must be label, fixed or user' -- list
+jq '.uses["model-hunt"].users = {a:{account:"second",identity:("a"*64)}, b:{account:"second",identity:("b"*64)}}' "$T/good-registry.json" >"$ACCOUNTS_FILE"
+tc registry-shared-person 4 'account "second" belongs to more than one user' -- list
+jq '.uses["model-hunt"].users = {a:{account:"nobody",identity:"x"}}' "$T/good-registry.json" >"$ACCOUNTS_FILE"
+tc registry-bad-person 4 'user a has unknown account "nobody"' 'user a has no identity' -- list
 echo '[]' >"$ACCOUNTS_FILE"
 tc registry-array 4 'must be a JSON object' -- list
 cp "$T/good-registry.json" "$ACCOUNTS_FILE"

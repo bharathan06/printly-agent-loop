@@ -13,22 +13,29 @@
 #   accounts.sh disallow <id> <use>         the label stays (old issues carry it); pick refuses it
 #   accounts.sh set-default <id> <use>      the account for unlabelled issues of a label-mode use
 #   accounts.sh assign <id> <use>           the one account of a fixed-mode use (replaces the old one)
+#   accounts.sh map <id> <use> --user <user>
+#                                           user-mode use (model-hunt): this person runs on this account
+#                                           only. Asks for the Claude login email they should have and
+#                                           refuses if the account is signed in as anyone else
+#   accounts.sh unmap <use> --user <user>   that person no longer has an account for this use
 #   accounts.sh enable <id> | disable <id>  also enables/disables its T3 instance (not main's)
 #   accounts.sh remove <id>                 archives its config folder (never deleted), disables its T3
 #                                           instance, drops it from the registry
 #   accounts.sh sync-setup <id>             re-share CLAUDE.md, agents, skills and settings into its folder
-#   accounts.sh pick <use> [--label <label>]... [--json]
+#   accounts.sh pick <use> [--label <label>]... [--user <user>] [--json]
 #                                           the ONLY way workflows get an account: id, name,
-#                                           t3_provider, config_dir; never falls back to another account
+#                                           t3_provider, config_dir; never falls back to another account.
+#                                           A user-mode use needs --user
 #
-# Refused while the account runs an issue, is a use's default or a use's fixed account: disable,
-# disallow, remove (and login, while it runs an issue). main's folder and T3 instance are never
+# Refused while the account runs an issue, is a use's default or fixed account, or is mapped to a
+# person: disable, disallow (its own use only), remove (and login, while it runs an issue). main's folder and T3 instance are never
 # edited or removed here. Every command is safe to repeat.
 #
 # Exit codes: 0 ok · 1 error (check: problems found) · 2 usage · 3 no registry · 4 registry invalid
 #   5 refused · 6 T3 settings problem
 #   pick: 10 unknown label · 11 several labels · 12 not allowed for this use · 13 disabled
-#         14 signed out · 15 use unassigned · 16 unknown use · 20 temporary check failure (timeout,
+#         14 signed out · 15 use unassigned · 16 unknown use · 17 user has no account
+#         18 signed in as someone else · 20 temporary check failure (timeout,
 #         tool error: try again later; not the same as signed out)
 set -euo pipefail
 
@@ -40,7 +47,7 @@ source "$LOOP_DIR/config.env"
 # shellcheck source=../lib/accounts.sh
 source "$LOOP_DIR/lib/accounts.sh"
 
-usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//' >&2; exit "$E_USAGE"; }
+usage() { sed -n '2,/^set -euo/{/^#/p}' "$0" | sed 's/^# \{0,1\}//' >&2; exit "$E_USAGE"; }
 
 JSON=0
 args=()
@@ -58,6 +65,7 @@ need_use() {
   local mode
   mode=$(use_mode "$1" "$2")
   [[ -n "$mode" ]] || fail "$E_USAGE" "unknown use '$2' (known: $(jq -r '.uses | keys | join(", ")' <<<"$1"))"
+  [[ "$mode" != user ]] || fail "$E_USAGE" "use '$2' is user-mode; use: accounts.sh map <id> $2 --user <user>"
   [[ "$mode" == "$3" ]] || fail "$E_USAGE" "use '$2' is $mode-mode; $4"
 }
 
@@ -116,6 +124,11 @@ cmd_login() {
       fail "$E_REFUSED" "that is the same Claude account as '$other'. Signed $id out again. Run login again and sign in with a different account (a private browser window helps)"
     fi
   done
+  if [[ -n "$(identity_problem "$reg" "$id" "$me")" ]]; then
+    claude_on "$dir" auth logout >/dev/null 2>&1 || true
+    alog "login $id rejected: not the mapped person's Claude account; signed out again"
+    fail "$E_REFUSED" "$id is $(identity_problem "$reg" "$id" "$me"). Signed $id out again. Sign in with the right one, or unmap it first"
+  fi
   alog "login $id: signed in"
   # T3 re-checks the instance by itself a few seconds after a login; wait for it before checking.
   local waited=0
@@ -135,6 +148,8 @@ check_one() {
   problems=$(t3_instance_problems "$reg" "$id")
   if [[ "$enabled" == true && $(jq -r .login <<<"$st") != signed_in ]]; then
     problems=$(printf '%s\n%s' "login: $(jq -r .message <<<"$st")" "$problems")
+  elif [[ "$enabled" == true ]]; then
+    problems=$(printf '%s\n%s' "$(identity_problem "$reg" "$id" "$(jq -r '.identity // empty' <<<"$st")")" "$problems")
   fi
   if [[ $(jq -r '.days_left // empty' <<<"$st") != "" ]] && (($(jq -r .days_left <<<"$st") <= LOGIN_WARN_DAYS)) &&
     [[ $(jq -r .login <<<"$st") == signed_in ]]; then
@@ -243,6 +258,73 @@ cmd_assign() {
   echo "$id is now the account for $use."
 }
 
+# user_args <args...>: takes --user <user> out of the arguments: PERSON, and the rest in REST.
+user_args() {
+  PERSON="" REST=()
+  while [[ $# -gt 0 ]]; do
+    if [[ "$1" == --user ]]; then
+      [[ $# -ge 2 && -z "$PERSON" ]] || usage
+      PERSON=$2
+      shift
+    else
+      REST+=("$1")
+    fi
+    shift
+  done
+  [[ -n "$PERSON" ]] || usage
+  valid_user "$PERSON" || fail "$E_USAGE" "user must be the person's id in the app (letters, digits, . _ -), never an email"
+}
+
+cmd_map() {
+  user_args "$@"
+  [[ ${#REST[@]} -eq 2 ]] || usage
+  reg_lock
+  local id=${REST[0]} use=${REST[1]} reg mode st want other
+  reg=$(reg_read)
+  need_account "$reg" "$id"
+  mode=$(use_mode "$reg" "$use")
+  # A registry from before user-mode uses existed gets the use with its first person.
+  [[ -n "$mode" || " $USER_USES " == *" $use "* ]] || fail "$E_USAGE" "unknown use '$use'"
+  [[ "${mode:-user}" == user ]] || fail "$E_USAGE" "use '$use' is $mode-mode; map is only for user-mode uses ($USER_USES)"
+  [[ "$(acc_get "$reg" "$id" enabled)" == true ]] || fail "$E_REFUSED" "$id is disabled (run: accounts.sh enable $id)"
+  other=$(jq -r --arg u "$use" --arg p "$PERSON" '.uses[$u].users[$p].account // ""' <<<"$reg")
+  [[ -z "$other" || "$other" == "$id" ]] ||
+    fail "$E_REFUSED" "user $PERSON already has account $other for $use (run: accounts.sh unmap $use --user $PERSON)"
+  other=$(jq -r --arg u "$use" --arg p "$PERSON" --arg id "$id" 'first((.uses[$u].users // {}) | to_entries[] | select(.value.account == $id and .key != $p) | .key) // ""' <<<"$reg")
+  [[ -z "$other" ]] || fail "$E_REFUSED" "account $id already belongs to user $other for $use: one account per person"
+  st=$(acc_status "$reg" "$id")
+  case "$(jq -r .login <<<"$st")" in
+    signed_in) ;;
+    signed_out) fail "$E_SIGNED_OUT" "$id is not signed in: $(jq -r .message <<<"$st") (run: $( [[ $id == "$MAIN_ID" ]] && echo 'claude auth login' || echo "accounts.sh login $id"))" ;;
+    *) fail "$E_CHECK_FAILED" "couldn't check $id: $(jq -r .message <<<"$st"); try again later" ;;
+  esac
+  [[ ! -t 0 ]] || printf 'Claude login email of user %s (compared, not saved): ' "$PERSON" >&2
+  IFS= read -r want || [[ -n "$want" ]] || fail "$E_USAGE" "no email given"
+  want=$(tr -d '[:space:]' <<<"${want,,}")
+  [[ "$want" == ?*@?* ]] || fail "$E_USAGE" "that is not an email address"
+  want=$(printf '%s' "$want" | sha256sum | cut -d' ' -f1)
+  [[ "$(jq -r '.identity // empty' <<<"$st")" == "$want" ]] ||
+    fail "$E_REFUSED" "account $id is signed in to a different Claude account than that email. Nothing was mapped"
+  reg_update '.uses[$u] = ((.uses[$u] // {mode:"user", users:{}}) | .users[$p] = {account:$id, identity:$h})' \
+    --arg u "$use" --arg p "$PERSON" --arg id "$id" --arg h "$want"
+  alog "map $id to $use user $PERSON"
+  echo "User $PERSON now runs $use on account $id only."
+}
+
+cmd_unmap() {
+  user_args "$@"
+  [[ ${#REST[@]} -eq 1 ]] || usage
+  reg_lock
+  local use=${REST[0]} reg
+  reg=$(reg_read)
+  [[ "$(use_mode "$reg" "$use")" == user ]] || fail "$E_USAGE" "'$use' is not a user-mode use"
+  jq -e --arg u "$use" --arg p "$PERSON" '.uses[$u].users | has($p)' >/dev/null <<<"$reg" ||
+    fail "$E_USAGE" "user $PERSON has no account for $use"
+  reg_update 'del(.uses[$u].users[$p])' --arg u "$use" --arg p "$PERSON"
+  alog "unmap $use user $PERSON"
+  echo "User $PERSON has no account for $use any more. The account itself is unchanged."
+}
+
 cmd_enable() {
   [[ $# -eq 1 ]] || usage
   reg_lock
@@ -337,11 +419,12 @@ valid_labels() {
 }
 
 cmd_pick() {
-  local use="" reg mode id label st warnings
+  local use="" user="" reg mode id label st warnings mine
   local -a labels=()
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --label) [[ $# -ge 2 ]] || usage; labels+=("$2"); shift ;;
+      --user) [[ $# -ge 2 && -z "$user" ]] || usage; user=$2; shift ;;
       -*) usage ;;
       *) [[ -z "$use" ]] || usage; use=$1 ;;
     esac
@@ -352,10 +435,19 @@ cmd_pick() {
   reg=$(reg_read 2>&1) || pick_fail "$E_INVALID" registry_invalid "${reg#accounts: }"
   mode=$(use_mode "$reg" "$use")
   [[ -n "$mode" ]] || pick_fail "$E_UNKNOWN_USE" unknown_use "unknown use '$use'"
+  if [[ $mode == user ]]; then
+    ((${#labels[@]} == 0)) || fail "$E_USAGE" "$use is picked by --user, not by --label"
+    [[ -n "$user" ]] || fail "$E_USAGE" "$use needs --user <user>"
+  else
+    [[ -z "$user" ]] || fail "$E_USAGE" "$use is $mode-mode: it takes no --user"
+  fi
   if ((${#labels[@]} > 1)); then
     pick_fail "$E_SEVERAL" several_labels "several account labels: ${labels[*]}; use at most one" "$reg" "$use"
   fi
-  if ((${#labels[@]} == 1)); then
+  if [[ $mode == user ]]; then
+    id=$(jq -r --arg u "$use" --arg p "$user" '.uses[$u].users | if has($p) then .[$p].account else "" end' <<<"$reg")
+    [[ -n "$id" ]] || pick_fail "$E_UNKNOWN_USER" unknown_user "this user has no account for $use (run: accounts.sh map <id> $use --user <user>)"
+  elif ((${#labels[@]} == 1)); then
     label=${labels[0]}
     id=${label#"$LABEL_PREFIX"}
     if [[ "$label" != "$LABEL_PREFIX"* ]] || ! acc_exists "$reg" "$id"; then
@@ -381,8 +473,13 @@ cmd_pick() {
     signed_out) pick_fail "$E_SIGNED_OUT" signed_out "account $id is signed out ($(jq -r .message <<<"$st"))" "$reg" "$use" ;;
     *) pick_fail "$E_CHECK_FAILED" check_failed "couldn't check account $id: $(jq -r .message <<<"$st"); try again later" "$reg" "$use" ;;
   esac
+  if [[ $mode == user ]]; then
+    mine=$(jq -r --arg u "$use" --arg p "$user" '.uses[$u].users[$p].identity' <<<"$reg")
+    [[ "$(jq -r '.identity // empty' <<<"$st")" == "$mine" ]] ||
+      pick_fail "$E_WRONG_ACCOUNT" wrong_account "account $id is signed in to a different Claude account than this user's"
+  fi
   # Logins of this use's accounts that end soon (read from the folders; no extra claude call).
-  warnings=$(for a in $(jq -r --arg u "$use" '.uses[$u] | if .mode == "label" then .accounts[] else (.account // empty) end' <<<"$reg"); do
+  warnings=$(for a in $(jq -r --arg u "$use" --arg id "$id" '.uses[$u] | if .mode == "label" then .accounts[] elif .mode == "user" then $id else (.account // empty) end' <<<"$reg"); do
     local end days
     end=$(login_end "$(acc_dir "$reg" "$a")")
     [[ -n "$end" ]] || continue
@@ -405,6 +502,8 @@ case "$cmd" in
   disallow) cmd_disallow "$@" ;;
   set-default) cmd_set_default "$@" ;;
   assign) cmd_assign "$@" ;;
+  map) cmd_map "$@" ;;
+  unmap) cmd_unmap "$@" ;;
   enable) cmd_enable "$@" ;;
   disable) cmd_disable "$@" ;;
   remove) cmd_remove "$@" ;;

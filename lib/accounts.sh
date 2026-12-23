@@ -47,7 +47,8 @@ OVERRIDE_VARS=(ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN CL
   LABELLED_USES="development" # uses whose accounts get a GitHub issue label
   E_ERROR=1 E_USAGE=2 E_NO_REGISTRY=3 E_INVALID=4 E_REFUSED=5 E_T3=6
   E_UNKNOWN_LABEL=10 E_SEVERAL=11 E_NOT_ALLOWED=12 E_DISABLED=13 E_SIGNED_OUT=14 E_UNASSIGNED=15
-  E_UNKNOWN_USE=16 E_CHECK_FAILED=20
+  E_UNKNOWN_USE=16 E_UNKNOWN_USER=17 E_WRONG_ACCOUNT=18 E_CHECK_FAILED=20
+  USER_USES="model-hunt"      # user-mode uses: each person runs on their own account only
 }
 
 alog() {
@@ -59,6 +60,8 @@ now_epoch() { if [[ -n "${ACCOUNTS_NOW:-}" ]]; then date -u -d "$ACCOUNTS_NOW" +
 stamp() { date -u +%Y%m%dT%H%M%SZ; }
 
 valid_id() { [[ "$1" =~ ^[a-z][a-z0-9-]{0,30}$ ]]; }
+# A person's id in the app (their admin id, never an email: @ is refused).
+valid_user() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; }
 
 # ---------------------------------------------------------------------------------------------
 # The registry: validated on every read; written atomically, under a lock, with a backup
@@ -103,7 +106,19 @@ reg_problems() {
             elif $v.mode == "fixed" then
               (if $v.account != null and (($root.accounts | type) != "object" or ($root.accounts | has($v.account | tostring) | not))
                 then "use \($u): unknown account \"\($v.account)\"" else empty end)
-            else "use \($u): mode must be label or fixed" end)
+            elif $v.mode == "user" then
+              (if ($v.users | type) != "object" then "use \($u): users must be an object" else
+                ($v.users | to_entries[] | .key as $p | .value as $m
+                  | (if ($p | test("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$") | not) then "use \($u): \"\($p)\" is not a valid user id" else empty end),
+                    (if ($m | type) != "object" then "use \($u): user \($p) must be an object" else
+                      (if ($root.accounts | type) != "object" or ($root.accounts | has($m.account | tostring) | not)
+                        then "use \($u): user \($p) has unknown account \"\($m.account)\"" else empty end),
+                      (if ($m.identity | type) != "string" or ($m.identity | test("^[0-9a-f]{64}$") | not)
+                        then "use \($u): user \($p) has no identity" else empty end)
+                    end)),
+                ([$v.users[] | .account?] | dupes | "use \($u): account \"\(.)\" belongs to more than one user")
+              end)
+            else "use \($u): mode must be label, fixed or user" end)
       end)
     end' <<<"$1" 2>/dev/null || echo "the registry has the wrong shape"
 }
@@ -120,11 +135,12 @@ reg_read() {
 }
 
 # A new registry: the main account, which keeps running development (the default, as before
-# accounts existed), and the known uses. rate-analysis is unassigned.
+# accounts existed), and the known uses. rate-analysis is unassigned; model-hunt has nobody yet.
 reg_initial() {
   jq -n --arg main "$MAIN_ID" --arg p "$MAIN_PROVIDER" '{version:1,
     accounts:{($main):{name:"Main", auth:"subscription", t3_provider:$p, config_dir:null, enabled:true}},
-    uses:{development:{mode:"label", accounts:[$main], default:$main}, "rate-analysis":{mode:"fixed", account:null}}}'
+    uses:{development:{mode:"label", accounts:[$main], default:$main}, "rate-analysis":{mode:"fixed", account:null},
+      "model-hunt":{mode:"user", users:{}}}}'
 }
 
 # reg_lock: holds the registry lock until the process exits. Every command that changes anything
@@ -177,8 +193,10 @@ acc_dir() {
 # acc_uses <registry> <id>: the uses this account serves, comma-separated.
 acc_uses() {
   jq -r --arg id "$2" '[.uses | to_entries[] | select((.value.mode == "label" and ((.value.accounts // []) | index($id)) != null)
-    or (.value.mode == "fixed" and .value.account == $id))
-    | .key + (if .value.default == $id then " (default)" else "" end)] | join(", ")' <<<"$1"
+    or (.value.mode == "fixed" and .value.account == $id)
+    or (.value.mode == "user" and any(.value.users[]; .account == $id)))
+    | .key + (if .value.mode == "user" then " (user \(first(.value.users | to_entries[] | select(.value.account == $id) | .key)))" else "" end)
+    + (if .value.default == $id then " (default)" else "" end)] | join(", ")' <<<"$1"
 }
 
 # acc_running: the account of the issue the loop is running, if any (old state without one: main).
@@ -188,21 +206,34 @@ acc_running() {
   jq -r '.account // "main"' "$f" 2>/dev/null || echo main
 }
 
-# refuse_if_in_use <registry> <id> <what>: busy running an issue, a use's default or fixed account.
+# identity_problem <registry> <id> <signed-in identity>: says so when the account belongs to a person
+# but is signed in as someone else; nothing when it's right or belongs to nobody.
+identity_problem() {
+  jq -r --arg id "$2" --arg me "$3" 'first(.uses | to_entries[] | select(.value.mode == "user") | .key as $u
+    | .value.users | to_entries[] | select(.value.account == $id and .value.identity != $me)
+    | "signed in to a different Claude account than the one mapped to \($u) user \(.key)") // empty' <<<"$1"
+}
+
+# refuse_if_in_use <registry> <id> <what>: busy running an issue, a use's default or fixed account,
+# or someone's own account.
 refuse_if_in_use() {
   local reg=$1 id=$2 what=$3 roles
   if [[ "$(acc_running)" == "$id" ]]; then
     fail "$E_REFUSED" "can't $what $id: it is running issue #$(jq -r .n "$ACCOUNTS_STATE_DIR/current.json"). Wait until that issue ends."
   fi
   roles=$(jq -r --arg id "$id" '[.uses | to_entries[]
-    | select((.value.mode == "label" and .value.default == $id) or (.value.mode == "fixed" and .value.account == $id))
-    | if .value.mode == "label" then "the default for \(.key) (set another with: accounts.sh set-default <id> \(.key))"
+    | select((.value.mode == "label" and .value.default == $id) or (.value.mode == "fixed" and .value.account == $id)
+        or (.value.mode == "user" and any(.value.users[]; .account == $id)))
+    | if .value.mode == "user" then .key as $u | first(.value.users | to_entries[] | select(.value.account == $id) | .key)
+        | "the \($u) account of user \(.) (remove that first: accounts.sh unmap \($u) --user \(.))"
+      elif .value.mode == "label" then "the default for \(.key) (set another with: accounts.sh set-default <id> \(.key))"
       else "the account for \(.key) (assign another with: accounts.sh assign <id> \(.key))" end] | join("; ")' <<<"$reg")
   [[ -z "$roles" ]] || fail "$E_REFUSED" "can't $what $id: it is $roles"
 }
 
 # ---------------------------------------------------------------------------------------------
-# Claude login state. Identities are compared live and never stored or printed.
+# Claude login state. Identities are never printed. The registry holds one only for a mapped person
+# (user-mode uses), as a sha256, so pick can tell that the right person is signed in.
 # ---------------------------------------------------------------------------------------------
 # claude_on [--timeout <s>] <config dir|""> <claude args...>: runs claude on that account, with the
 # overriding variables removed. "" is Claude's default folder (CLAUDE_CONFIG_DIR stays unset).

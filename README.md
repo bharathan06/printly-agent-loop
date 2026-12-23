@@ -38,9 +38,12 @@ bug and the feature loop. No label: the default account. Everything else in the 
   `CLAUDE_CONFIG_DIR`.
 - **Use**: what accounts are for. `development` (the loops) is *label* mode: any allowed account,
   picked by the issue's `claude:<id>` label, with a default for unlabelled issues. `rate-analysis`
-  (future) is *fixed* mode: exactly one account, no labels.
+  (future) is *fixed* mode: exactly one account, no labels. `model-hunt` (the app's model search) is
+  *user* mode: each admin runs on their own account only, one account per admin. An account can
+  serve several uses, e.g. `development` and `model-hunt`; they then share its usage limit.
 - **Registry**: `accounts.json` in this folder, machine-local and gitignored (shape:
-  `accounts.example.json`). No emails or secrets in it. Validated on every read; written atomically
+  `accounts.example.json`). No emails or secrets in it; a mapped admin has the sha256 of their
+  Claude login email, so a wrong login is noticed. Validated on every read; written atomically
   under a lock, with a timestamped copy in `accounts-backups/`.
 
 The poller asks `accounts.sh pick development` after the effort gate. A label that can't be used
@@ -66,13 +69,15 @@ never changes during an issue; a usage-limit pause resumes on the same account. 
 | `allow <id> <use>` / `disallow <id> <use>` | Label-mode uses. For `development`, `allow` creates the `claude:<id>` label; `disallow` keeps it (old issues carry it) and `pick` refuses it |
 | `set-default <id> <use>` | The account for unlabelled issues of a label-mode use |
 | `assign <id> <use>` | The one account of a fixed-mode use (replaces the old one) |
+| `map <id> <use> --user <admin id>` | User-mode uses: that admin runs on this account only. Asks for the admin's Claude login email and refuses if the account is signed in as anyone else, if the admin has another account, or if the account belongs to another admin |
+| `unmap <use> --user <admin id>` | Takes the admin off; the account stays |
 | `enable <id>` / `disable <id>` | Also switches its T3 instance on/off (not main's) |
 | `remove <id>` | Archives its folder to `~/.claude-accounts/archive/` (never deleted), disables its T3 instance, drops it from the registry |
 | `sync-setup <id>` | Re-shares `CLAUDE.md`, custom agents, hand-installed skills (links) and `settings.json` (copy without credential or endpoint variables). Never `skills/synced`, credentials, `.claude.json`, sessions, history or caches |
-| `pick <use> [--label <l>]... --json` | The only way a workflow gets an account: id, name, T3 instance, config folder, or a distinct refusal. Never falls back to another account |
+| `pick <use> [--label <l>]... [--user <admin id>] --json` | The only way a workflow gets an account: id, name, T3 instance, config folder, or a distinct refusal. Never falls back to another account |
 
 `disable`, `disallow` and `remove` are refused while the account runs an issue or is a use's
-default or fixed account (the message says what to change first); `login` is refused while it runs
+default or fixed account, or is mapped to an admin (the message says what to change first); `login` is refused while it runs
 an issue.
 
 ### Add an account and sign it in
@@ -110,6 +115,24 @@ bin/accounts.sh pick rate-analysis --json   # what the rate-analysis workflow wi
 ```
 
 A fixed-mode account gets no GitHub label, and `pick development --label claude:rates` refuses it.
+
+### Give an admin their own account for Model Hunt
+
+The admin id is the one in the API's admins table, never an email. Steps 1 and 2 are only for a new
+account; an account already used for development just needs step 3.
+
+```bash
+cd /home/bharathan/projects/printly-admin/agent-loop
+bin/accounts.sh add vamshi "Vamshi"                        # 1
+bin/accounts.sh login vamshi                               # 2: the admin signs in with their own account
+bin/accounts.sh map vamshi model-hunt --user <admin id>    # 3: type the admin's Claude login email
+bin/accounts.sh pick model-hunt --user <admin id> --json   # what a search will run
+bin/accounts.sh allow vamshi development                   # optional: also for issues (claude:vamshi)
+```
+
+A search is refused, never moved to another account, when `pick` says: 17 the admin has no account,
+14 signed out, 18 signed in as someone else, 13 disabled, 20 couldn't check (try again). `main` works
+too: `map main model-hunt --user <admin id>`.
 
 ### Roll back
 

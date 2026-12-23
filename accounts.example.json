@@ -6,6 +6,7 @@
   },
   "uses": {
     "development": { "mode": "label", "accounts": ["main", "second"], "default": "main" },
-    "rate-analysis": { "mode": "fixed", "account": null }
+    "rate-analysis": { "mode": "fixed", "account": null },
+    "model-hunt": { "mode": "user", "users": { "<admin id>": { "account": "second", "identity": "<sha256 of the Claude login email, written by accounts.sh map>" } } }
   }
 }
