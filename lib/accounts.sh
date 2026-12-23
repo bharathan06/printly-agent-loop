@@ -15,6 +15,7 @@
 #   ACCOUNTS_CLAUDE_BIN, ACCOUNTS_GH_BIN   the claude and gh commands
 #   ACCOUNTS_LABEL_REPO         owner/repo that gets the claude:<id> labels (default from config.env)
 #   ACCOUNTS_NOW                pretend current time (tests)
+#   ACCOUNTS_T3_WAIT            seconds login waits for T3 to re-check the instance (default 60)
 #   ACCOUNTS_TEST_BEFORE_SWAP, ACCOUNTS_TEST_AFTER_SWAP   tests only: a shell command run just
 #                               before / after T3's settings.json is replaced (a concurrent change)
 set -euo pipefail
@@ -29,6 +30,7 @@ ACCOUNTS_STATE_DIR=${ACCOUNTS_STATE_DIR:-$LOOP_DIR/state}
 ACCOUNTS_LOG_DIR=${ACCOUNTS_LOG_DIR:-$LOOP_DIR/logs}
 ACCOUNTS_CLAUDE_BIN=${ACCOUNTS_CLAUDE_BIN:-claude}
 ACCOUNTS_GH_BIN=${ACCOUNTS_GH_BIN:-gh}
+ACCOUNTS_T3_WAIT=${ACCOUNTS_T3_WAIT:-60}
 ACCOUNTS_BACKUP_DIR="$(dirname "$ACCOUNTS_FILE")/accounts-backups"
 
 # The built-in account: the login already in Claude's default folder. Never edited or removed here.

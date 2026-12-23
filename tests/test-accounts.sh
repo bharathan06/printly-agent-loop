@@ -258,6 +258,16 @@ assert login-same-signed-out jq -e '.loggedIn == false' "$T/home/third/fake-auth
 logintty login 0 'third@example.test' "Signing in account third \(\"Third\"\) with CLAUDE_CONFIG_DIR=$T/home/third" \
   'third \(Third\): signed in, plan pro' '!PROBLEM' '!example.test'
 assert login-log grep -q "^CLAUDE_CONFIG_DIR=$T/home/third leaked=\\[\\] args=auth login --claudeai$" "$FAKE_CLAUDE_LOG"
+# T3 still shows the instance signed out right after the login: login waits for T3's re-check...
+echo '{"status":"error","auth":{"status":"unauthenticated"}}' >"$T/t3/caches/claude_third.json"
+(sleep 3 && cache_ok claude_third) &
+ACCOUNTS_T3_WAIT=20 logintty login-waits-for-t3 0 'third@example.test' 'Waiting up to 20s for T3 to re-check instance claude_third' \
+  'third \(Third\): signed in, plan pro' '!PROBLEM'
+wait
+# ...and reports it when T3 doesn't re-check in time.
+echo '{"status":"error","auth":{"status":"unauthenticated"}}' >"$T/t3/caches/claude_third.json"
+ACCOUNTS_T3_WAIT=2 logintty login-t3-not-rechecked 1 'third@example.test' 'PROBLEM: T3 reports instance claude_third auth as unauthenticated'
+cache_ok claude_third
 
 # --- check / list ---------------------------------------------------------------------------------------
 cache_ok claude_rater

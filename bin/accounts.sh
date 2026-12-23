@@ -117,6 +117,13 @@ cmd_login() {
     fi
   done
   alog "login $id: signed in"
+  # T3 re-checks the instance by itself a few seconds after a login; wait for it before checking.
+  local waited=0
+  while [[ -n "$(t3_instance_problems "$reg" "$id")" ]] && ((waited < ACCOUNTS_T3_WAIT)); do
+    ((waited == 0)) && echo "Waiting up to ${ACCOUNTS_T3_WAIT}s for T3 to re-check instance $(acc_get "$reg" "$id" t3_provider)..."
+    sleep 2
+    waited=$((waited + 2))
+  done
   cmd_check "$id"
 }
 
