@@ -1,0 +1,51 @@
+{
+  "config": {
+    "GH_USER": "tester",
+    "PROJECT_NUMBER": "7",
+    "STATUS_TODO": "Todo",
+    "STATUS_IN_PROGRESS": "In Progress",
+    "STATUS_DONE": "Done",
+    "STATUS_FAILED": "Blocked",
+    "RECOVERY_ENABLED": "1"
+  },
+  "now": "2026-12-04T10:00:00Z",
+  "project_items": [],
+  "labels": {
+    "12": [
+      "agent:in-progress"
+    ]
+  },
+  "dirty": [],
+  "current": {
+    "n": 12,
+    "thread_id": "mcp:thread-12",
+    "branch": "bugfix/12-login-button-doesn-t-work",
+    "started_at": "2026-12-04T08:00:00Z",
+    "limited_since": null,
+    "limited_total_s": 0,
+    "title": "Login broken",
+    "url": "https://github.com/tester/printly-admin-web/issues/12",
+    "effort": "high",
+    "attempt": 1
+  },
+  "thread": {
+    "thread": {
+      "threadId": "mcp:thread-12",
+      "status": "failed",
+      "title": "Bug #12: Login"
+    },
+    "messages": [],
+    "error": "API Error: 401 OAuth token has expired"
+  },
+  "issue_state": {
+    "12": {
+      "n": 12,
+      "timeline": [],
+      "status": "working",
+      "thread_id": "mcp:thread-12",
+      "branch": "bugfix/12-login-button-doesn-t-work",
+      "effort": "high",
+      "attempt": 1
+    }
+  }
+}

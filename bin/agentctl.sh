@@ -124,7 +124,8 @@ do_pickup() {
   [[ -n "$effort" ]] && text="$text · effort: $effort"
   issue_update "$n" '.status = "picked" | .step = "Picked up by Macserver" | .thread_id = $thread
       | .branch = $branch | del(.reason, .web_pr, .api_pr, .promote, .promote_started, .ci, .verified, .requirements,
-          .paused_until, .escalating_to, .task_number, .task_title, .attempts_total, .effort_reason, .not_started_line)
+          .paused_until, .escalating_to, .task_number, .task_title, .attempts_total, .effort_reason, .not_started_line,
+          .recovery, .pending_sync, .stop_sent_at)
       | .attempt = (((.attempts // []) | length) + 1)
       | if $effort == "" then del(.effort) else .effort = $effort end
       | .timeline += [{t:$now, text:$text}]' \

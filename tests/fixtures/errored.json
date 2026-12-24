@@ -5,7 +5,8 @@
     "STATUS_TODO": "Todo",
     "STATUS_IN_PROGRESS": "In Progress",
     "STATUS_DONE": "Done",
-    "STATUS_FAILED": "Blocked"
+    "STATUS_FAILED": "Blocked",
+    "RECOVERY_ENABLED": "0"
   },
   "now": "2026-12-04T10:00:00Z",
   "project_items": [

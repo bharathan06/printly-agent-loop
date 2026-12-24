@@ -50,7 +50,7 @@ thread() { # thread <status> [error]
 
 fixture() { # fixture <name> <jq object merged into the base>
   jq -n --argjson config "$CONFIG" --arg now "$NOW" --argjson extra "$2" \
-    '{config:$config, now:$now, project_items:[], labels:{}, dirty:[]} + $extra' >"$FIX/$1.json"
+    '({config:$config, now:$now, project_items:[], labels:{}, dirty:[]} + $extra) | .config = ($config + ($extra.config // {}))' >"$FIX/$1.json"
 }
 
 pass=0
@@ -171,8 +171,9 @@ fixture resumed-after-limit "$(jq -nc --argjson c "$CURRENT" --argjson t "$(thre
     thread:$t, labels:{"12":["agent:in-progress"]}}')"
 check resumed-after-limit 0 'resumed: Resumed after usage-limit reset' 'busy with #12 .*active 180 min' '!fail #12'
 
+# With auto-recovery off (RECOVERY_ENABLED=0), an infrastructure error is final at once, as before.
 fixture errored "$(jq -nc --argjson c "$CURRENT" --argjson t "$(thread failed 'Provider crashed: ECONNRESET')" --argjson i "[$ELIGIBLE_NEW]" \
-  '{current:$c, thread:$t, project_items:$i, labels:{"12":["agent:in-progress"]}}')"
+  '{current:$c, thread:$t, project_items:$i, labels:{"12":["agent:in-progress"]}, config:{RECOVERY_ENABLED:"0"}}')"
 check errored 0 '!send STOP' 'fail #12 \(final\): thread mcp:thread-12 ended/stalled' 'Thread errored: Provider crashed' 'archived' 'picked #15 "Order total shows NaN" -> branch bugfix/15-order-total-shows-nan$'
 
 fixture ended-in-progress "$(jq -nc --argjson c "$CURRENT" --argjson t "$(thread completed)" \
@@ -251,10 +252,35 @@ check retry-with-notes 0 'picked #12 .* \(retry\)' 'effort xhigh for #12 \(label
   'Suspect: cache key ignores locale. Reviewer: fix only hides the NaN.' \
   'treat every earlier finding.*|Treat every earlier finding'
 
-# Outage / system error: final at once.
+# Outage / system error with auto-recovery off: final at once.
 fixture outage-final "$(jq -nc --argjson c "$CUR_HIGH" --argjson t "$(thread failed 'Provider crashed: ECONNRESET')" --argjson s "$STATE_HIGH" --argjson i "[$BUSY_12]" \
-  '{current:$c, thread:$t, project_items:$i, labels:{"12":["agent:in-progress"]}, issue_state:{"12":$s}}')"
+  '{current:$c, thread:$t, project_items:$i, labels:{"12":["agent:in-progress"]}, issue_state:{"12":$s}, config:{RECOVERY_ENABLED:"0"}}')"
 check outage-final 0 'fail #12 \(final\)' "would move #12 .* -> .Blocked." '!retrying #12' '!escalating'
+
+# Auto-recovery on: a network or DNS error keeps its slot and waits for bin/recover.sh; nothing is
+# picked, nothing goes to Blocked.
+fixture outage-recovering "$(jq -nc --argjson c "$CUR_HIGH" --argjson t "$(thread failed "API Error: Can't reach the API server — check your internet or DNS (EAI_AGAIN)")" --argjson s "$STATE_HIGH" --argjson i "[$ELIGIBLE_NEW]" \
+  '{current:$c, thread:$t, project_items:$i, labels:{"12":["agent:in-progress"]}, issue_state:{"12":$s}, config:{RECOVERY_ENABLED:"1"}}')"
+check outage-recovering 0 '#12 is waiting for automatic recovery: network/DNS failure: EAI_AGAIN' \
+  'Interrupted by an infrastructure failure \(network/DNS failure: EAI_AGAIN\)' '!fail #12' '!Blocked' '!picked #15' '!would send'
+fixture api-529-recovering "$(jq -nc --argjson c "$CUR_HIGH" --argjson t "$(thread failed 'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}')" --argjson s "$STATE_HIGH" \
+  '{current:$c, thread:$t, labels:{"12":["agent:in-progress"]}, issue_state:{"12":$s}, config:{RECOVERY_ENABLED:"1"}}')"
+check api-529-recovering 0 '#12 is waiting for automatic recovery: Claude API temporary error' '!fail #12'
+# Not an infrastructure error (or not sure): final, exactly as before.
+fixture unknown-error-final "$(jq -nc --argjson c "$CUR_HIGH" --argjson t "$(thread failed 'Tool execution exploded')" --argjson s "$STATE_HIGH" \
+  '{current:$c, thread:$t, labels:{"12":["agent:in-progress"]}, issue_state:{"12":$s}, config:{RECOVERY_ENABLED:"1"}}')"
+check unknown-error-final 0 'fail #12 \(final\)' 'not recoverable \(unrecognised error' '!waiting for automatic recovery'
+fixture auth-error-final "$(jq -nc --argjson c "$CUR_HIGH" --argjson t "$(thread failed 'API Error: 401 OAuth token has expired')" --argjson s "$STATE_HIGH" \
+  '{current:$c, thread:$t, labels:{"12":["agent:in-progress"]}, issue_state:{"12":$s}, config:{RECOVERY_ENABLED:"1"}}')"
+check auth-error-final 0 'fail #12 \(final\)' 'sign-in or billing error' '!waiting for automatic recovery'
+fixture interrupted-final "$(jq -nc --argjson c "$CUR_HIGH" --argjson t "$(thread interrupted)" --argjson s "$STATE_HIGH" \
+  '{current:$c, thread:$t, labels:{"12":["agent:in-progress"]}, issue_state:{"12":$s}, config:{RECOVERY_ENABLED:"1"}}')"
+check interrupted-final 0 'fail #12 \(final\)' 'Thread was interrupted' '!waiting for automatic recovery'
+# Already waiting for recovery: the poller holds the slot and doesn't pick.
+fixture recovery-holds-slot "$(jq -nc --argjson c "$CUR_HIGH" --argjson t "$(thread failed "API Error: Can't reach the API server (EAI_AGAIN)")" --argjson s "$STATE_HIGH" --argjson i "[$ELIGIBLE_NEW]" \
+  '{current:$c, thread:$t, project_items:$i, labels:{"12":["agent:in-progress"]}, config:{RECOVERY_ENABLED:"1"},
+    issue_state:{"12":($s | .status = "recovering" | .recovery = {state:"waiting", attempts:1, failed_run:"unknown", reason:"network/DNS failure: EAI_AGAIN", next_at:"2026-12-04T10:15:00Z"})}}')"
+check recovery-holds-slot 0 '#12 is waiting for automatic recovery' '!picked #15' '!Interrupted by an infrastructure failure' '!fail #12'
 
 # --- owner-action hand-off ----------------------------------------------------------------------
 BODY="$FIX/handoff-body.md"

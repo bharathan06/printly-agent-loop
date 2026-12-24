@@ -13,6 +13,7 @@ or build it, open PRs into `develop`, and promote them to `main` once CI is gree
 | `bin/agentctl.sh` | Commands the threads call: status, complete, fail, handoff (owner-action tasks), promote |
 | `bin/accounts.sh`, `lib/accounts.sh` | Claude accounts: which login runs an issue (see [Claude accounts](#claude-accounts)) |
 | `accounts.example.json` | Shape of the machine-local account registry `accounts.json` (placeholders only) |
+| `bin/recover.sh`, `lib/recovery.sh`, `lib/t3-failure.mjs` | Auto-recovery after infrastructure failures (see [Auto-recovery](#auto-recovery)) |
 | `bin/check-merge-flags.sh` | Guard: every `gh pr merge` uses `--merge`, never squash |
 | `bin/dev-token.sh` | Mints a local-only admin JWT for testing |
 | `lib/common.sh` | Shared helpers (gh retries, board moves, attachments, effort labels) |
@@ -25,6 +26,65 @@ or build it, open PRs into `develop`, and promote them to `main` once CI is gree
 | `LOCAL_RUN.md` | How the threads run the API and web app locally |
 | `setup/needs-sudo.sh` | Root-only machine setup (packages, gh, Playwright deps, no sleep, linger) |
 | `macserver/` | Setup files that live outside this folder (see below) |
+
+## Auto-recovery
+
+An issue's thread that stops because of the machine or the network, not because of its work, is
+resumed in **the same thread** (same model, effort and Claude account) by `bin/recover.sh`, which
+`agentloop-recovery.timer` runs every 5 minutes and 3 minutes after boot. It is plain bash with no
+model call, so it uses no tokens when there is nothing to recover.
+
+| Why the thread stopped | What happens |
+|---|---|
+| DNS, Wi-Fi, timeout, connection dropped or refused, no route | Resumed; counts as a retry |
+| Claude API 500, 502, 503, 504, 529, temporary 429 | Resumed; counts as a retry |
+| Reboot, power cut, T3 Code crash (the run ended within 10 min before / 15 min after a boot or T3 start) | T3's "Continue threads after restarts" goes first (10 min after boot); if the thread is still stopped, resumed; counts as a retry |
+| Claude usage limit | T3's "Resume after usage limits" resumes it. The issue stays In Progress with the reset time; the loop nudges the thread only if T3 hasn't 10 min after the reset. Not a retry |
+| Failed tests or build, merge conflict, thin spec, missing label, owner action, sign-in or billing error, stopped by a person, anything unrecognised | Never resumed: Blocked as before |
+
+The classification uses T3's structured failure (`failure.class`/`code` in its state DB, read by
+`lib/t3-failure.mjs`); the message text is only a fallback, and when unsure nothing is resumed.
+
+How a recovery runs:
+
+1. The same lock as the poller (`state/run.lock`): only one of the two acts at a time.
+2. The failure is recorded in `state/issues/<n>.json` (`.recovery`: reason, failed run, attempts),
+   so it survives a reboot. The status comment says "🔁 Interrupted by an infrastructure failure
+   (…): waiting for automatic recovery, attempt n of 3". The issue keeps the poller's single slot
+   (`state/current.json` stays), so no other issue starts meanwhile.
+3. Nothing is resumed until DNS, the Claude API and GitHub all answer (short timeouts). A long
+   outage never uses up the retries.
+4. Waits 5, 15, 30 min before attempts 1, 2, 3. Checks the thread is idle and still on the failed
+   run (so T3 or a person hasn't resumed it), records the attempt, sets In Progress /
+   `agent:in-progress` (no `agent:failed`), sends the resume message with `t3 thread send`,
+   confirms a new run started, and notes "Auto-resumed after <reason>, attempt n of 3".
+5. After the 3rd failed resume: Blocked + `agent:failed`, with the reason in the status comment.
+   Nothing more until a human moves it.
+6. 30 min of work after a resume without a new infrastructure error resets the count.
+7. GitHub unreachable: board and comment changes are saved and applied on a later run.
+8. A thread resumed by hand: the next check (≤ 5 min) puts the board back to In Progress, also when
+   the issue had already gone Blocked.
+9. Only the issue's own top-level thread is ever messaged (never a subagent's child thread, see
+   T3 issue #62138).
+
+Logs: `logs/<date>.log` lines tagged `[recover]` (only when something happens; "nothing to do"
+goes to the journal: `journalctl --user -u agentloop-recovery`). Dry run (live reads, no changes):
+`bin/recover.sh --dry-run`. Tests: `bash tests/test-recovery.sh`.
+
+**Turn it off:** set `RECOVERY_ENABLED=0` in `config.env`. The timer then exits at once and the
+poller sends infrastructure failures straight to Blocked, as before. To stop the timer as well:
+`systemctl --user disable --now agentloop-recovery.timer`.
+
+**Roll back:** `git revert <the recovery commit>` in this folder and push, then
+`systemctl --user disable --now agentloop-recovery.timer`. Issue state files keep a harmless
+`.recovery` key.
+
+**Claude Code retries:** `macserver/systemd/t3code.service.d/claude-retry.conf` sets
+`CLAUDE_CODE_RETRY_WATCHDOG=1` (max wait 30 min, usage-limit wait 1 min) for the Claude processes
+T3 starts. In Claude Code 2.1.306 that only lengthens retries for HTTP 529 and 429; DNS and
+connection errors (`EAI_AGAIN`, …) still stop after 10 tries (~4.5 min), and recovery covers them.
+It takes effect after `systemctl --user daemon-reload && systemctl --user restart t3code.service`
+(only while no thread is running).
 
 ## Claude accounts
 
@@ -149,13 +209,15 @@ a code change: `bin/accounts.sh disallow <id> development` (or `disable <id>`).
 |---|---|
 | `systemd/bugloop.service`, `systemd/bugloop.timer` | `~/.config/systemd/user/` (hourly poller) |
 | `systemd/t3code.service` | `~/.config/systemd/user/` (T3 Code server) |
+| `systemd/t3code.service.d/claude-retry.conf` | `~/.config/systemd/user/t3code.service.d/` (Claude Code retry watchdog) |
+| `systemd/agentloop-recovery.service`, `.timer` | `~/.config/systemd/user/` (auto-recovery every 5 min) |
 | `bin/t3` | `~/.local/bin/t3` (CLI pinned to the server's T3 version) |
 | `bin/start-t3.sh` | `~/start-t3.sh` (manual T3 serve on the Tailscale IP) |
 | `bashrc-snippet.sh` | Appended to `~/.bashrc` (PATH for non-interactive shells) |
 | `skills/printly-admin-issue/SKILL.md` | Claude skill that writes issues for this loop |
 
 Restore on a fresh machine: copy the units, then
-`systemctl --user daemon-reload && systemctl --user enable --now t3code.service bugloop.timer`,
+`systemctl --user daemon-reload && systemctl --user enable --now t3code.service bugloop.timer agentloop-recovery.timer`,
 run `sudo bash setup/needs-sudo.sh`, and `npm ci --prefix vendor`.
 
 ## Not in git

@@ -1,0 +1,9 @@
+[Unit]
+Description=Printly agent loop: resume the issue's thread after infrastructure failures
+After=network-online.target t3code.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /home/bharathan/projects/printly-admin/agent-loop/bin/recover.sh
+TimeoutStartSec=10min

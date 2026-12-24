@@ -69,6 +69,11 @@ types_check() {
 
 STATE_DIR="$LOOP/state"
 LOG_DIR="$LOOP/logs"
+# tests/test-recovery.sh: a throwaway state/ and logs/, with gh, T3 and the network stubbed.
+if [[ -n "${AGENTLOOP_TEST_ROOT:-}" ]]; then
+  STATE_DIR="$AGENTLOOP_TEST_ROOT/state"
+  LOG_DIR="$AGENTLOOP_TEST_ROOT/logs"
+fi
 # A dry run works on a sandbox copy of state/ (state/dry-run/), so all state logic runs for real
 # while the real state, GitHub and T3 stay untouched.
 WORK_STATE_DIR="$STATE_DIR"
@@ -364,6 +369,9 @@ with_issue_lock() {
   fi
   (
     flock -w 1800 9 || die "could not lock issue #$n state"
+    # Nested agentctl calls (e.g. the recovery's final fail) run under this same lock.
+    # shellcheck disable=SC2030 # on purpose: only inside this locked subshell
+    export AGENTLOOP_LOCK_HELD=$n
     "$@"
   ) 9>"$ISSUE_STATE_DIR/$n.lock"
 }
@@ -380,6 +388,8 @@ render_comment() {
     picked) status_line="🟡 Picked up$(jq -r 'if .effort then " · effort: " + .effort else "" end' <<<"$state")" ;;
     working) status_line="🔵 Working on it" ;;
     paused) status_line="⏸️ Paused: usage limit, resumes at $(ist "$(jq -r .paused_until <<<"$state")")" ;;
+    recovering) status_line=$(jq -r --arg m "${RECOVERY_MAX_ATTEMPTS:-3}" '"🔁 Interrupted by an infrastructure failure (\(.recovery.reason // "unknown")): waiting for automatic recovery, attempt \((.recovery.attempts // 0) + 1) of \($m)"' <<<"$state")
+      status_line+=" from $(ist "$(jq -r '.recovery.next_at // .recovery.failed_at' <<<"$state")") once the network answers" ;;
     handed_off) status_line="➡️ Handed off: needs owner action. See #$(jq -r .task_number <<<"$state")" ;;
     waiting_spec) status_line="➡️ Waiting for spec: see #$(jq -r .task_number <<<"$state")" ;;
     completed)
@@ -682,6 +692,8 @@ stop_thread() {
   if [[ $DRY_RUN == 1 ]]; then
     log "would send STOP to thread $tid for #$n: $msg"
   elif t3_send "$tid" "$msg"; then
+    # The STOP starts a turn: recover.sh must not take it for a resume by hand.
+    issue_update "$n" '.stop_sent_at = $now'
     log "sent STOP to thread $tid for #$n"
   else
     log "could not send STOP to thread $tid for #$n"
@@ -781,8 +793,16 @@ promote_status() {
        failed:([$c[] | select(.s | IN("FAILURE","ERROR","CANCELLED","TIMED_OUT","ACTION_REQUIRED","STARTUP_FAILURE")) | .name] | join(", "))}'
 }
 
+# shellcheck source=recovery.sh
+source "$LOOP_DIR/lib/recovery.sh"
+
 # Offline tests: `--dry-run --fixture <json>` replaces every GitHub read with fixture data.
 if [[ $DRY_RUN == 1 && -n "${AGENTLOOP_FIXTURE:-}" ]]; then
   # shellcheck source=fixture-stubs.sh
   source "$LOOP_DIR/lib/fixture-stubs.sh"
+fi
+# tests/test-recovery.sh: stubs for gh, T3, the network and the clock (never in a real run).
+if [[ -n "${AGENTLOOP_TEST_ROOT:-}" && -n "${AGENTLOOP_TEST_STUBS:-}" ]]; then
+  # shellcheck source=/dev/null
+  source "$AGENTLOOP_TEST_STUBS"
 fi

@@ -42,6 +42,7 @@ decide() { echo "DECISION: $*"; log "$*"; }
 # ---------------------------------------------------------------------------------------------
 LOCK_DIR="$STATE_DIR/run.lock"
 [[ -n "$FIXTURE" ]] && LOCK_DIR="$WORK_STATE_DIR/run.lock"
+clear_stale_lock "$LOCK_DIR"
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
   log "another poll run holds $LOCK_DIR; exiting"
   exit 0
@@ -137,41 +138,7 @@ fail_current() {
   "$AGENTCTL" fail "$n" "$reason" "$kind"
 }
 
-handle_limited() {
-  local n=$1 tid=$2 err=$3 now since lim reset
-  now=$(now_iso)
-  since=$(cur_field '.limited_since // empty')
-  if [[ -z "$since" ]]; then
-    since=$now
-    current_update '.limited_since = $now'
-  fi
-  lim=$(node "$LOOP/lib/t3-limit.mjs" "$tid" "$err" "$since" "${LIMIT_FALLBACK_HOURS:-5}" \
-    "$([[ -n "$FIXTURE" ]] && echo - || echo "$T3_STATE_DB")")
-  reset=$(jq -r .resetAt <<<"$lim")
-  current_update '.reset_at = $r | .reset_source = $s' --arg r "$reset" --arg s "$(jq -r .source <<<"$lim")"
-
-  # Announce each pause once (a new reset time means a new pause).
-  if [[ "$(cur_field '.paused_for // empty')" != "$reset" ]]; then
-    decide "#$n is Limited (usage limit); resets at $reset ($(jq -r .source <<<"$lim"))"
-    "$AGENTCTL" paused "$n" "$reset"
-    current_update '.paused_for = $r | .pause_open = true' --arg r "$reset"
-  fi
-
-  # T3's autoResumeLimitedThreads should resume it; nudge it ourselves 15 min after the reset.
-  if (($(epoch "$now") > $(epoch "$reset") + 900)) && [[ "$(cur_field '.resumed_for // empty')" != "$reset" ]]; then
-    local msg="Your usage limit has reset. Continue issue #$n exactly where you left off, following your original instructions."
-    if [[ $DRY_RUN == 1 ]]; then
-      decide "would resume thread $tid with: $msg"
-    elif t3_send "$tid" "$msg"; then
-      log "resumed thread $tid for #$n after the usage-limit reset"
-      "$AGENTCTL" resumed "$n" "Resumed after usage-limit reset"
-      current_update '.resumed_for = $r | .pause_open = false' --arg r "$reset"
-    else
-      log "could not resume thread $tid; will retry next run"
-    fi
-  fi
-  decide "paused #$n"
-}
+# handle_limited (usage-limit pause and the nudge after the reset) lives in lib/recovery.sh.
 
 # Closes an open Limited span: that time doesn't count toward the type's stale_hours.
 close_limited_span() {
@@ -225,6 +192,23 @@ extend_current() {
   "$AGENTCTL" event "$n" "Past the $hours h mark with recent progress ($PROGRESS): deadline extended by $hours h (once)"
 }
 
+# gate_infra <n> <thread> <classification json>: an infrastructure failure (network, Claude API,
+# a reboot or T3 crash). Not Blocked: the issue keeps its slot while bin/recover.sh resumes the
+# same thread; after the last failed resume it is Blocked for good.
+gate_infra() {
+  local n=$1 tid=$2 cls=$3 r
+  r=$(with_issue_lock "$n" recovery_note_failure "$n" "$cls")
+  if [[ $r == exhausted ]]; then
+    decide "fail #$n (final): $(rec_get "$n" .final_reason) (thread $tid)"
+    recovery_exhaust "$n"
+    [[ -s "$CURRENT_FILE" ]] && { decide "the final Blocked for #$n is saved for later; not picking"; exit 0; }
+    return 0
+  fi
+  [[ $r == waiting ]] && with_issue_lock "$n" recovery_sync "$n"
+  decide "#$n is waiting for automatic recovery: $(rec_get "$n" .reason) (thread $tid; next attempt from $(rec_get "$n" .next_at), $(rec_get "$n" .attempts) of $RECOVERY_MAX_ATTEMPTS resumes used); not picking"
+  exit 0
+}
+
 gate() {
   [[ -s "$CURRENT_FILE" ]] || return 0
   local n tid show status err
@@ -244,7 +228,9 @@ gate() {
       type=$(cur_field '.type // "Bug"')
       stale_h=$(type_get "$type" stale_hours)
       [[ -n "$stale_h" ]] || stale_h=6
-      active=$(($(epoch "$(now_iso)") - $(epoch "$(cur_field .started_at)") - $(cur_field '.limited_total_s // 0')))
+      recovery_on && with_issue_lock "$n" recovery_back_running "$n" "$show"
+      # Usage-limit pauses and infrastructure outages don't count toward the type's stale_hours.
+      active=$(($(epoch "$(now_iso)") - $(epoch "$(cur_field .started_at)") - $(cur_field '.limited_total_s // 0') - $(cur_field '.infra_down_s // 0')))
       stale=$((stale_h * 3600 + $(cur_field '.extended_s // 0')))
       if ((active > stale)); then
         if [[ $(type_get "$type" stale_policy) == extend_once && $(cur_field '.extended // false') != true ]] &&
@@ -268,11 +254,28 @@ gate() {
         handle_limited "$n" "$tid" "$err"
         exit 0
       fi
+      if recovery_on; then
+        local cls
+        cls=$(classify_stop failed "$tid" "$err")
+        if [[ $(jq -r .kind <<<"$cls") == limit ]]; then
+          handle_limited "$n" "$tid" "$err"
+          exit 0
+        fi
+        [[ $(jq -r .kind <<<"$cls") == infra ]] && gate_infra "$n" "$tid" "$cls"
+        [[ -s "$CURRENT_FILE" ]] || return 0
+        log "thread $tid failed, not recoverable ($(jq -r .reason <<<"$cls"))"
+      fi
       log "thread $tid failed: ${err:0:300}"
       fail_current "$n" "$tid" final "Thread errored: ${err:0:200} (thread $tid)"
       ;;
     interrupted | cancelled | rolled_back)
       log "thread $tid is $status"
+      if recovery_on; then
+        local cls
+        cls=$(classify_stop "$status" "$tid" "$err")
+        [[ $(jq -r .kind <<<"$cls") == infra ]] && gate_infra "$n" "$tid" "$cls"
+        [[ -s "$CURRENT_FILE" ]] || return 0
+      fi
       fail_current "$n" "$tid" final "Thread was $status (thread $tid)"
       ;;
     completed | idle)
@@ -351,6 +354,7 @@ start_attempt() {
   # Hold the issue lock from before the start until the pickup is recorded (see with_issue_lock).
   exec 8>"$ISSUE_STATE_DIR/$N.lock"
   flock -w 600 8 || die "could not lock issue #$N state"
+  # shellcheck disable=SC2031 # with_issue_lock's own export stays in its subshell
   export AGENTLOOP_LOCK_HELD=$N
 
   local start_out="" start_err="$WORK_STATE_DIR/last-start.err" TID=""
